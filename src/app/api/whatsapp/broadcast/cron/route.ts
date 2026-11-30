@@ -32,16 +32,20 @@ export async function POST(request: Request) {
 async function handleCron(request?: Request) {
   const startTime = Date.now();
   // CRON_SECRET or BROADCAST_CRON_SECRET or AUTOMATION_CRON_SECRET or authenticated user session
-  const expectedSecret = process.env.CRON_SECRET || process.env.BROADCAST_CRON_SECRET || process.env.AUTOMATION_CRON_SECRET;
+  const validSecrets = [
+    process.env.CRON_SECRET,
+    process.env.BROADCAST_CRON_SECRET,
+    process.env.AUTOMATION_CRON_SECRET,
+  ].filter((s): s is string => Boolean(s && s.length > 0));
   let authorized = false;
 
-  if (expectedSecret && request) {
+  if (validSecrets.length > 0 && request) {
     const authHeader = request.headers.get('authorization');
     const bearer = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : null;
     const customHeader = request.headers.get('x-cron-secret');
     const supplied = bearer || customHeader;
 
-    if (supplied === expectedSecret) {
+    if (supplied && validSecrets.includes(supplied)) {
       authorized = true;
     }
   }
