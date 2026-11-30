@@ -47,17 +47,24 @@ function DashboardShellInner({ children }: { children: React.ReactNode }) {
     }
   }, [user, loading, router]);
 
-  // Periodic background cron heartbeat (every 60s) — only needed in local dev;
-  // in production Vercel Cron (vercel.json) already invokes these endpoints every minute.
+  // Lightweight background cron heartbeat (every 60s when tab is visible) so scheduled
+  // broadcasts & automations run on time even on Vercel Hobby (which lacks 1-min cron).
+  // Delayed by 5s on mount so it never slows down initial page navigation.
   useEffect(() => {
-    if (!user || process.env.NODE_ENV !== "development") return;
+    if (!user) return;
     const triggerCrons = () => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+        return;
+      }
       void fetch("/api/whatsapp/broadcast/cron", { method: "POST" }).catch(() => {});
       void fetch("/api/automations/cron", { method: "POST" }).catch(() => {});
     };
-    triggerCrons();
+    const initialTimer = setTimeout(triggerCrons, 5000);
     const interval = setInterval(triggerCrons, 60000);
-    return () => clearInterval(interval);
+    return () => {
+      clearTimeout(initialTimer);
+      clearInterval(interval);
+    };
   }, [user]);
 
   if (loading) {
