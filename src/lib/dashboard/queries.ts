@@ -106,24 +106,50 @@ export async function loadConversationsSeries(
   rangeDays: number,
 ): Promise<ConversationsSeriesPoint[]> {
   const start = daysAgoStart(rangeDays - 1).toISOString()
-  const { data, error } = await db
-    .from('messages')
-    .select('created_at, sender_type')
-    .gte('created_at', start)
-    .order('created_at', { ascending: true })
-    .limit(5000)
-  if (error) throw error
-
   const keys = lastNDayKeys(rangeDays)
   const buckets = new Map<string, { incoming: number; outgoing: number }>()
   for (const k of keys) buckets.set(k, { incoming: 0, outgoing: 0 })
 
-  for (const row of (data ?? []) as { created_at: string; sender_type: string }[]) {
-    const key = localDayKey(row.created_at)
-    const bucket = buckets.get(key)
-    if (!bucket) continue
-    if (row.sender_type === 'customer') bucket.incoming += 1
-    else bucket.outgoing += 1 // agent + bot both count as outgoing
+  const tz =
+    typeof Intl !== 'undefined'
+      ? Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata'
+      : 'Asia/Kolkata'
+
+  // Prefer the SQL aggregation RPC (fast, <5ms, immune to PostgREST's 1,000-row cap)
+  const { data: rpcData, error: rpcError } = await db.rpc('get_conversations_series', {
+    p_start: start,
+    p_tz: tz,
+  })
+
+  if (!rpcError && Array.isArray(rpcData)) {
+    for (const row of rpcData as { day: string; incoming: number | string; outgoing: number | string }[]) {
+      const bucket = buckets.get(row.day)
+      if (!bucket) continue
+      bucket.incoming += Number(row.incoming ?? 0)
+      bucket.outgoing += Number(row.outgoing ?? 0)
+    }
+    return keys.map((day) => ({ day, ...(buckets.get(day) ?? { incoming: 0, outgoing: 0 }) }))
+  }
+
+  // Fallback: paginate in 1,000-row chunks ordered newest-first if RPC isn't available
+  const PAGE = 1000
+  for (let offset = 0; offset < 10000; offset += PAGE) {
+    const { data, error } = await db
+      .from('messages')
+      .select('created_at, sender_type')
+      .gte('created_at', start)
+      .order('created_at', { ascending: false })
+      .range(offset, offset + PAGE - 1)
+    if (error) throw error
+    const rows = (data ?? []) as { created_at: string; sender_type: string }[]
+    for (const row of rows) {
+      const key = localDayKey(row.created_at)
+      const bucket = buckets.get(key)
+      if (!bucket) continue
+      if (row.sender_type === 'customer') bucket.incoming += 1
+      else bucket.outgoing += 1
+    }
+    if (rows.length < PAGE) break
   }
 
   return keys.map((day) => ({ day, ...(buckets.get(day) ?? { incoming: 0, outgoing: 0 }) }))
