@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
 
+export const dynamic = 'force-dynamic'
+
 /**
  * GET   /api/flows/[id]  — fetch one flow with its nodes.
  * PUT   /api/flows/[id]  — replace name/trigger/entry/fallback + the
@@ -67,7 +69,10 @@ export async function GET(
   if (!flow) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 })
   }
-  return NextResponse.json({ flow, nodes: nodes ?? [] })
+  return NextResponse.json(
+    { flow, nodes: nodes ?? [] },
+    { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' } },
+  )
 }
 
 interface PutBody {
@@ -238,7 +243,10 @@ export async function PUT(
       .eq('flow_id', id)
       .order('created_at', { ascending: true }),
   ])
-  return NextResponse.json({ flow, nodes: nodes ?? [] })
+  return NextResponse.json(
+    { flow, nodes: nodes ?? [] },
+    { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' } },
+  )
 }
 
 export async function DELETE(

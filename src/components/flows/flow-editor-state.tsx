@@ -329,6 +329,29 @@ export function FlowEditorProvider({
         const json = await res.json().catch(() => ({}));
         throw new Error(json.error ?? `Save failed: ${res.status}`);
       }
+      const saved = (await res.json().catch(() => null)) as {
+        flow?: FlowRow;
+        nodes?: FlowNodeRow[];
+      } | null;
+      if (saved?.flow && Array.isArray(saved.nodes)) {
+        const f = saved.flow;
+        const nList = saved.nodes;
+        setStateRaw({
+          name: f.name,
+          description: f.description ?? "",
+          trigger_type: f.trigger_type,
+          trigger_config: f.trigger_config as Record<string, unknown>,
+          entry_node_id: f.entry_node_id,
+          status: f.status,
+          nodes: nList.map((n) => ({
+            node_key: n.node_key,
+            node_type: n.node_type as NodeType,
+            config: n.config as Record<string, unknown>,
+            position_x: n.position_x,
+            position_y: n.position_y,
+          })),
+        });
+      }
       setDirty(false);
       toast.success("Saved.");
       return true;
