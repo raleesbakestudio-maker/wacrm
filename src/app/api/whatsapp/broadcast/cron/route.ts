@@ -11,8 +11,8 @@ import {
 } from '@/lib/whatsapp/phone-utils';
 import { renderTemplateBody } from '@/lib/whatsapp/template-render';
 
-const SEND_BATCH_SIZE = 10;
-const SEND_BATCH_DELAY_MS = 1000;
+const SEND_BATCH_SIZE = 20;
+const SEND_BATCH_DELAY_MS = 300;
 const TIME_BUDGET_MS = 45_000;
 
 function sleep(ms: number) {
@@ -69,13 +69,13 @@ async function handleCron(request?: Request) {
 
   const admin = supabaseAdmin();
   const now = new Date().toISOString();
-  const fiveMinAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+  const twoMinAgo = new Date(Date.now() - 2 * 60 * 1000).toISOString();
 
-  // Find due scheduled broadcasts, or broadcasts stalled in 'sending' for > 5 minutes
+  // Find due scheduled broadcasts, or 'sending' broadcasts whose cron_locked_at is null or stale (>2 min)
   const { data: dueBroadcasts, error } = await admin
     .from('broadcasts')
     .select('*')
-    .or(`and(status.eq.scheduled,scheduled_at.lte.${now}),and(status.eq.sending,updated_at.lte.${fiveMinAgo})`)
+    .or(`and(status.eq.scheduled,scheduled_at.lte.${now}),and(status.eq.sending,cron_locked_at.is.null),and(status.eq.sending,cron_locked_at.lte.${twoMinAgo})`)
     .order('created_at', { ascending: true })
     .limit(5);
 
@@ -90,12 +90,12 @@ async function handleCron(request?: Request) {
   let processedCount = 0;
 
   for (const broadcast of dueBroadcasts) {
-    // Atomically claim the broadcast (must still be scheduled, or stale in sending)
+    // Atomically claim the broadcast using cron_locked_at (unaffected by webhook updated_at bumps)
     const { data: claimed } = await admin
       .from('broadcasts')
-      .update({ status: 'sending', updated_at: now })
+      .update({ status: 'sending', cron_locked_at: now, updated_at: now })
       .eq('id', broadcast.id)
-      .or(`status.eq.scheduled,and(status.eq.sending,updated_at.lte.${fiveMinAgo})`)
+      .or(`status.eq.scheduled,and(status.eq.sending,cron_locked_at.is.null),and(status.eq.sending,cron_locked_at.lte.${twoMinAgo})`)
       .select('id')
       .maybeSingle();
 
@@ -394,12 +394,11 @@ async function handleCron(request?: Request) {
       }
 
       if (timedOut) {
-        // Leave status='sending' and bump updated_at so the cron resumes
-        // remaining pending recipients cleanly on a subsequent run without
-        // colliding with concurrent invocations.
+        // Release cron_locked_at immediately so the very next cron tick (60s)
+        // picks up the remaining pending recipients without waiting 5 minutes.
         await admin
           .from('broadcasts')
-          .update({ updated_at: new Date().toISOString() })
+          .update({ cron_locked_at: null, updated_at: new Date().toISOString() })
           .eq('id', broadcast.id);
         processedCount++;
         continue;
@@ -415,7 +414,7 @@ async function handleCron(request?: Request) {
       const finalStatus = (totalSent ?? 0) > 0 ? 'sent' : 'failed';
       await admin
         .from('broadcasts')
-        .update({ status: finalStatus, updated_at: new Date().toISOString() })
+        .update({ status: finalStatus, cron_locked_at: null, updated_at: new Date().toISOString() })
         .eq('id', broadcast.id);
 
       processedCount++;
