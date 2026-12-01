@@ -1,7 +1,10 @@
-import { timingSafeEqual } from 'node:crypto'
 import { NextResponse } from 'next/server'
+import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { resolveFallbackPolicy } from '@/lib/flows/fallback'
+import { resumeDueDelayedFlowRuns } from '@/lib/flows/engine'
+
+export const maxDuration = 60
 
 /**
  * Sweep abandoned active flow runs.
@@ -27,34 +30,57 @@ import { resolveFallbackPolicy } from '@/lib/flows/fallback'
  * tenants.
  */
 export async function GET(request: Request) {
-  const expected = process.env.AUTOMATION_CRON_SECRET
-  if (!expected) {
-    return NextResponse.json({ error: 'cron not configured' }, { status: 503 })
+  return handleFlowsCron(request)
+}
+
+export async function POST(request: Request) {
+  return handleFlowsCron(request)
+}
+
+async function handleFlowsCron(request: Request) {
+  const validSecrets = [
+    process.env.CRON_SECRET,
+    process.env.AUTOMATION_CRON_SECRET,
+    process.env.BROADCAST_CRON_SECRET,
+  ].filter((s): s is string => Boolean(s && s.length > 0))
+
+  let authorized = false
+  if (validSecrets.length > 0) {
+    const authHeader = request.headers.get('authorization')
+    const bearer = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : null
+    const customHeader = request.headers.get('x-cron-secret')
+    const supplied = bearer || customHeader
+    if (supplied && validSecrets.includes(supplied)) {
+      authorized = true
+    }
   }
-  // Constant-time compare so an attacker who can hit the endpoint
-  // can't recover the secret byte-by-byte from response-time deltas.
-  // Length pre-check is required by timingSafeEqual (throws otherwise)
-  // and leaks only the length itself, which isn't sensitive.
-  const supplied = request.headers.get('x-cron-secret') ?? ''
-  const suppliedBuf = Buffer.from(supplied)
-  const expectedBuf = Buffer.from(expected)
-  if (
-    suppliedBuf.length !== expectedBuf.length ||
-    !timingSafeEqual(suppliedBuf, expectedBuf)
-  ) {
+
+  if (!authorized) {
+    try {
+      const supabase = await createClient()
+      const { data: { user } } = await supabase.auth.getUser()
+      if (user) authorized = true
+    } catch {
+      // ignore
+    }
+  }
+
+  if (!authorized) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
   const admin = supabaseAdmin()
+
+  // 1. Resume any delayed flow runs (e.g. 4h / 30m delays) whose resume_at is due
+  const resumed = await resumeDueDelayedFlowRuns(admin)
+
   const now = new Date()
 
-  // Pull all currently-active runs along with their parent flow's
-  // fallback_policy. Joined in one query — the small set of active
-  // runs per tenant keeps this cheap.
+  // 2. Sweep abandoned active runs (skipping runs actively waiting on a future resume_at)
   const { data: runs, error } = await admin
     .from('flow_runs')
     .select(
-      'id, flow_id, user_id, contact_id, last_advanced_at, flows ( fallback_policy )',
+      'id, flow_id, user_id, contact_id, last_advanced_at, resume_at, flows ( fallback_policy )',
     )
     .eq('status', 'active')
 
@@ -62,7 +88,7 @@ export async function GET(request: Request) {
     console.error('[flows-cron] active-run scan failed:', error.message)
     return NextResponse.json({ error: error.message }, { status: 500 })
   }
-  if (!runs?.length) return NextResponse.json({ swept: 0 })
+  if (!runs?.length) return NextResponse.json({ resumed, swept: 0 })
 
   type Row = {
     id: string
@@ -70,11 +96,13 @@ export async function GET(request: Request) {
     user_id: string
     contact_id: string | null
     last_advanced_at: string
+    resume_at: string | null
     flows: { fallback_policy: unknown } | { fallback_policy: unknown }[] | null
   }
 
   let swept = 0
   for (const r of runs as Row[]) {
+    if (r.resume_at && new Date(r.resume_at) > now) continue
     const flowsField = Array.isArray(r.flows) ? r.flows[0] : r.flows
     const policy = resolveFallbackPolicy(flowsField?.fallback_policy ?? null)
     const lastAdvanced = new Date(r.last_advanced_at)
@@ -108,5 +136,5 @@ export async function GET(request: Request) {
     }
   }
 
-  return NextResponse.json({ swept })
+  return NextResponse.json({ resumed, swept })
 }

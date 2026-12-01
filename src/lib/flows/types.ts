@@ -321,6 +321,7 @@ export interface FlowRunRow {
   reprompt_count: number;
   started_at: string;
   last_advanced_at: string;
+  resume_at?: string | null;
   ended_at: string | null;
   end_reason: string | null;
 }

@@ -607,6 +607,7 @@ async function advanceFromNodeKey(
   run: FlowRunRow,
   startNodeKey: string,
   nodes: Map<string, FlowNodeRow>,
+  skipFirstNodeDelay = false,
 ): Promise<{ outcome: "advanced" | "completed" | "handed_off" }> {
   let currentKey: string | null = startNodeKey;
   // Guard against cycles/loops in auto-advancing nodes (e.g. send_message pointing back to start)
@@ -676,19 +677,39 @@ async function advanceFromNodeKey(
       continue;
     }
 
-    // Delay before sending payload if configured on this node (up to 15s synchronous)
+    // Delay before sending payload if configured on this node:
+    // - <= 15s: sleep synchronously so short typing delays feel natural
+    // - > 15s (minutes / hours): park the run with `resume_at` so /api/flows/cron
+    //   resumes it at the exact scheduled time without hitting webhook timeouts.
     if (
-      node.node_type === "send_message" ||
-      node.node_type === "send_media" ||
-      node.node_type === "send_buttons" ||
-      node.node_type === "send_list"
+      !(skipFirstNodeDelay && safety === 0) &&
+      (node.node_type === "send_message" ||
+        node.node_type === "send_media" ||
+        node.node_type === "send_buttons" ||
+        node.node_type === "send_list")
     ) {
       const delaySec = getNodeDelaySeconds(
         node.config as Record<string, unknown>,
       );
+      if (delaySec > 15) {
+        const resumeAt = new Date(Date.now() + delaySec * 1000).toISOString();
+        await db
+          .from("flow_runs")
+          .update({
+            current_node_key: node.node_key,
+            resume_at: resumeAt,
+            last_advanced_at: new Date().toISOString(),
+          })
+          .eq("id", run.id);
+        await logEvent(db, run.id, "node_entered", node.node_key, {
+          node_type: node.node_type,
+          delayed_until: resumeAt,
+          delay_seconds: delaySec,
+        });
+        return { outcome: "advanced" };
+      }
       if (delaySec > 0) {
-        const sleepSec = Math.min(delaySec, 15);
-        await new Promise((resolve) => setTimeout(resolve, sleepSec * 1000));
+        await new Promise((resolve) => setTimeout(resolve, delaySec * 1000));
       }
     }
 
@@ -1113,6 +1134,11 @@ async function handleReplyForActiveRun(
   message: ParsedInbound,
   nodes: Map<string, FlowNodeRow>,
 ): Promise<DispatchInboundResult> {
+  // If the run is currently parked on a scheduled long delay (e.g. 4h),
+  // don't consume or reprompt unrelated inbound messages — let the timer fire.
+  if (run.resume_at) {
+    return { consumed: false, flow_run_id: run.id, outcome: "no_match" };
+  }
   // Note: we intentionally do NOT persist the raw customer text. A
   // `collect_input` prompt that asks "what's your card number?" would
   // otherwise leave the PAN sitting in flow_run_events.payload forever,
@@ -1588,4 +1614,66 @@ export async function startFlowForConversation(args: {
 
   await advanceFromNodeKey(db, run, flow.entry_node_id, nodes);
   return { ok: true, run_id: run.id };
+}
+
+/**
+ * Resume all active flow runs whose scheduled long delay (`resume_at`) has arrived.
+ * Called every minute by `/api/flows/cron`.
+ */
+export async function resumeDueDelayedFlowRuns(
+  client?: AdminClient,
+): Promise<number> {
+  const db = client ?? supabaseAdmin();
+  const nowIso = new Date().toISOString();
+
+  const { data: dueRuns, error } = await db
+    .from("flow_runs")
+    .select("*")
+    .eq("status", "active")
+    .not("resume_at", "is", null)
+    .lte("resume_at", nowIso)
+    .order("resume_at", { ascending: true })
+    .limit(25);
+
+  if (error || !dueRuns?.length) {
+    if (error) {
+      console.error("[flows] resumeDueDelayedFlowRuns query error:", error.message);
+    }
+    return 0;
+  }
+
+  let resumed = 0;
+  for (const row of dueRuns as FlowRunRow[]) {
+    if (!row.current_node_key) continue;
+
+    // Atomically claim by clearing resume_at so concurrent crons cannot double-send
+    const { data: claimed } = await db
+      .from("flow_runs")
+      .update({ resume_at: null, last_advanced_at: nowIso })
+      .eq("id", row.id)
+      .eq("status", "active")
+      .not("resume_at", "is", null)
+      .select("id")
+      .maybeSingle();
+
+    if (!claimed) continue;
+
+    try {
+      const flow = await loadFlow(db, row.flow_id);
+      if (!flow || flow.status !== "active") {
+        await endRun(db, row.id, "completed", "flow_inactive_before_resume");
+        continue;
+      }
+      const nodes = await loadAllNodes(db, row.flow_id);
+      await advanceFromNodeKey(db, row, row.current_node_key, nodes, true);
+      resumed += 1;
+    } catch (err) {
+      console.error(
+        `[flows] failed to resume delayed run ${row.id}:`,
+        err instanceof Error ? err.message : err,
+      );
+    }
+  }
+
+  return resumed;
 }
