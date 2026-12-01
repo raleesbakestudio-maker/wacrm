@@ -1092,6 +1092,18 @@ export async function dispatchInboundToFlows(
           outcome: "duplicate_inbound_ignored",
         };
       }
+      // If the active run is sleeping on a long delay (`resume_at`), don't send it
+      // text replies, BUT if the customer tapped an interactive button from an earlier
+      // prompt they received, allow resuming that branch cleanly.
+      if (activeRun.resume_at) {
+        if (input.message.kind === "interactive_reply") {
+          const buttonResult = await handleInteractiveReplyWithoutActiveRun(db, input);
+          if (buttonResult.consumed) {
+            return buttonResult;
+          }
+        }
+        return { consumed: false, flow_run_id: activeRun.id, outcome: "no_match" };
+      }
       // One SELECT for the whole flow's nodes — advance loop is now
       // in-memory. See loadAllNodes.
       const nodes = await loadAllNodes(db, activeRun.flow_id);
@@ -1425,9 +1437,10 @@ async function handleInteractiveReplyWithoutActiveRun(
     .limit(3);
 
   for (const run of (recentRuns as FlowRunRow[] | null) ?? []) {
-    // Under NO circumstance should a manual-trigger flow be restarted or resumed by button reply scans!
+    // Allow resuming a flow that this specific contact actually ran recently
+    // (e.g. they tapped a button on a manual flow prompt they were previously sent).
     const flow = await loadFlow(db, run.flow_id);
-    if (!flow || flow.status !== "active" || flow.trigger_type === "manual") {
+    if (!flow || flow.status !== "active") {
       continue;
     }
     const nodes = await loadAllNodes(db, run.flow_id);
