@@ -10,6 +10,7 @@ import {
   isValidE164,
 } from '@/lib/whatsapp/phone-utils';
 import { renderTemplateBody } from '@/lib/whatsapp/template-render';
+import { fetchAllPages, fetchInChunks } from '@/lib/supabase/pagination';
 
 const SEND_BATCH_SIZE = 20;
 const SEND_BATCH_DELAY_MS = 300;
@@ -134,13 +135,19 @@ async function handleCron(request?: Request) {
 
       const templateBody = templateRow?.body_text ?? '';
 
-      // Fetch recipients
-      const { data: recipients } = await admin
-        .from('broadcast_recipients')
-        .select('*, contact:contacts(*)')
-        .eq('broadcast_id', broadcast.id);
+      // Fetch recipients (paginated past 1,000-row Supabase cap)
+      const recipients = await fetchAllPages<
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        any
+      >((from, to) =>
+        admin
+          .from('broadcast_recipients')
+          .select('*, contact:contacts(*)')
+          .eq('broadcast_id', broadcast.id)
+          .range(from, to),
+      );
 
-      if (!recipients || recipients.length === 0) {
+      if (recipients.length === 0) {
         await admin
           .from('broadcasts')
           .update({ status: 'sent', updated_at: new Date().toISOString() })
@@ -153,16 +160,19 @@ async function handleCron(request?: Request) {
         .map((r) => r.contact?.id)
         .filter((id): id is string => Boolean(id));
 
-      // Pre-resolve existing conversations for Inbox Chat Sync (new ones created only upon successful send)
+      // Pre-resolve existing conversations for Inbox Chat Sync (chunked to avoid URL length limits)
       const convMap = new Map<string, string>();
       if (broadcast.account_id && contactIds.length > 0) {
-        const { data: existingConvs } = await admin
-          .from('conversations')
-          .select('id, contact_id')
-          .eq('account_id', broadcast.account_id)
-          .in('contact_id', contactIds);
+        const existingConvs = await fetchInChunks(contactIds, async (chunk) => {
+          const { data } = await admin
+            .from('conversations')
+            .select('id, contact_id')
+            .eq('account_id', broadcast.account_id)
+            .in('contact_id', chunk);
+          return data ?? [];
+        });
 
-        for (const c of existingConvs ?? []) {
+        for (const c of existingConvs) {
           convMap.set(c.contact_id, c.id);
         }
       }
@@ -178,14 +188,15 @@ async function handleCron(request?: Request) {
 
         if (optedOutTags && optedOutTags.length > 0) {
           const tagIds = optedOutTags.map((t) => t.id);
-          const { data: optedOutRows } = await admin
-            .from('contact_tags')
-            .select('contact_id')
-            .in('tag_id', tagIds)
-            .in('contact_id', contactIds);
-          if (optedOutRows) {
-            optedOutContactIds = new Set(optedOutRows.map((r) => r.contact_id));
-          }
+          const optedOutRows = await fetchInChunks(contactIds, async (chunk) => {
+            const { data } = await admin
+              .from('contact_tags')
+              .select('contact_id')
+              .in('tag_id', tagIds)
+              .in('contact_id', chunk);
+            return data ?? [];
+          });
+          optedOutContactIds = new Set(optedOutRows.map((r) => r.contact_id));
         }
       }
 

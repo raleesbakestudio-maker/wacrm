@@ -25,6 +25,26 @@ export async function fetchAllPages<T>(
   return all;
 }
 
+export const DEFAULT_CHUNK_SIZE = 150;
+
+/**
+ * Runs a query over an array of keys in small chunks (default 150) so large
+ * `.in(...)` filters never exceed PostgREST/Vercel GET URL length limits.
+ */
+export async function fetchInChunks<T, K>(
+  items: K[],
+  queryChunk: (chunk: K[]) => Promise<T[]>,
+  chunkSize = DEFAULT_CHUNK_SIZE,
+): Promise<T[]> {
+  if (items.length === 0) return [];
+  const chunks: K[][] = [];
+  for (let i = 0; i < items.length; i += chunkSize) {
+    chunks.push(items.slice(i, i + chunkSize));
+  }
+  const results = await Promise.all(chunks.map(queryChunk));
+  return results.flat();
+}
+
 /**
  * Fetches contacts by ID in 150-UUID chunks so large audiences (1,899+ contacts)
  * never exceed PostgREST/Vercel GET URL length limits (414 URI Too Long).
@@ -33,20 +53,12 @@ export async function fetchContactsInChunks(
   supabase: SupabaseClient,
   contactIds: string[],
 ): Promise<Contact[]> {
-  if (contactIds.length === 0) return [];
-  const chunks: string[][] = [];
-  for (let i = 0; i < contactIds.length; i += ID_CHUNK_SIZE) {
-    chunks.push(contactIds.slice(i, i + ID_CHUNK_SIZE));
-  }
-  const results = await Promise.all(
-    chunks.map(async (chunk) => {
-      const { data, error } = await supabase
-        .from('contacts')
-        .select('*')
-        .in('id', chunk);
-      if (error) throw new Error(`Failed to fetch contacts: ${error.message}`);
-      return (data ?? []) as Contact[];
-    }),
-  );
-  return results.flat();
+  return fetchInChunks(contactIds, async (chunk) => {
+    const { data, error } = await supabase
+      .from('contacts')
+      .select('*')
+      .in('id', chunk);
+    if (error) throw new Error(`Failed to fetch contacts: ${error.message}`);
+    return (data ?? []) as Contact[];
+  });
 }

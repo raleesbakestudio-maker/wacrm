@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
-import { fetchAllPages, fetchContactsInChunks } from '@/lib/supabase/pagination';
+import { fetchAllPages, fetchContactsInChunks, fetchInChunks } from '@/lib/supabase/pagination';
 import { Contact, MessageTemplate } from '@/types';
 import { sanitizePhoneForMeta } from '@/lib/whatsapp/phone-utils';
 import { renderTemplateBody } from '@/lib/whatsapp/template-render';
@@ -131,23 +131,68 @@ async function fetchCustomValueIndex(
   const index: CustomValueIndex = new Map();
   if (contactIds.length === 0) return index;
 
-  // Supabase PostgREST caps the .in(...) IN-clause roughly at 1000
-  // values. Page through to stay safe.
-  const PAGE = 500;
-  for (let i = 0; i < contactIds.length; i += PAGE) {
-    const slice = contactIds.slice(i, i + PAGE);
+  const rows = await fetchInChunks(contactIds, async (slice) => {
     const { data } = await supabase
       .from('contact_custom_values')
       .select('contact_id, custom_field_id, value')
       .in('contact_id', slice);
+    return data ?? [];
+  });
 
-    for (const row of data ?? []) {
-      const bucket = index.get(row.contact_id) ?? new Map<string, string>();
-      bucket.set(row.custom_field_id, row.value ?? '');
-      index.set(row.contact_id, bucket);
-    }
+  for (const row of rows) {
+    const bucket = index.get(row.contact_id) ?? new Map<string, string>();
+    bucket.set(row.custom_field_id, row.value ?? '');
+    index.set(row.contact_id, bucket);
   }
   return index;
+}
+
+/**
+ * Pre-resolves or creates conversations in chunked batches so large audiences
+ * never exceed GET URL length limits or PostgREST payload limits.
+ */
+async function resolveConversationsForContacts(
+  supabase: ReturnType<typeof createClient>,
+  accountId: string | undefined,
+  userId: string,
+  contactIds: string[],
+): Promise<Map<string, string>> {
+  const convMap = new Map<string, string>();
+  if (!accountId || contactIds.length === 0) return convMap;
+
+  const existingConvs = await fetchInChunks(contactIds, async (chunk) => {
+    const { data } = await supabase
+      .from('conversations')
+      .select('id, contact_id')
+      .eq('account_id', accountId)
+      .in('contact_id', chunk);
+    return data ?? [];
+  });
+
+  for (const c of existingConvs) {
+    convMap.set(c.contact_id, c.id);
+  }
+
+  const missingCids = contactIds.filter((cid) => !convMap.has(cid));
+  for (let i = 0; i < missingCids.length; i += INSERT_BATCH_SIZE) {
+    const chunk = missingCids.slice(i, i + INSERT_BATCH_SIZE);
+    const newConvs = chunk.map((cid) => ({
+      account_id: accountId,
+      user_id: userId,
+      contact_id: cid,
+      status: 'open',
+    }));
+    const { data: createdConvs } = await supabase
+      .from('conversations')
+      .upsert(newConvs, { onConflict: 'account_id,contact_id' })
+      .select('id, contact_id');
+
+    for (const c of createdConvs ?? []) {
+      convMap.set(c.contact_id, c.id);
+    }
+  }
+
+  return convMap;
 }
 
 export function useBroadcastSending(): UseBroadcastSendingReturn {
@@ -268,15 +313,18 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
     }
     const phones = [...uniqueByPhone.keys()];
 
-    // Single round-trip lookup of existing contacts by phone.
-    const { data: existing, error: lookupErr } = await supabase
-      .from('contacts')
-      .select('*')
-      .eq('user_id', user.id)
-      .in('phone', phones);
-    if (lookupErr) {
-      throw new Error(`Failed to look up CSV contacts: ${lookupErr.message}`);
-    }
+    // Chunked lookup of existing contacts by phone so large CSVs don't exceed URL limits.
+    const existing = await fetchInChunks(phones, async (chunk) => {
+      const { data, error: lookupErr } = await supabase
+        .from('contacts')
+        .select('*')
+        .eq('user_id', user.id)
+        .in('phone', chunk);
+      if (lookupErr) {
+        throw new Error(`Failed to look up CSV contacts: ${lookupErr.message}`);
+      }
+      return (data ?? []) as Contact[];
+    });
 
     const byPhone = new Map<string, Contact>();
     for (const c of (existing ?? []) as Contact[]) {
@@ -327,31 +375,23 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
   ): Promise<Contact[]> {
     const { fieldId, operator, value } = filter;
 
-    // Build the WHERE clause for the operator. PostgREST supports
-    // eq/neq/ilike via the query builder — use ilike with wildcards
-    // for "contains" so the match is case-insensitive.
-    let query = supabase
-      .from('contact_custom_values')
-      .select('contact_id')
-      .eq('custom_field_id', fieldId);
+    const matches = await fetchAllPages<{ contact_id: string }>((from, to) => {
+      let query = supabase
+        .from('contact_custom_values')
+        .select('contact_id')
+        .eq('custom_field_id', fieldId);
 
-    if (operator === 'is') query = query.eq('value', value);
-    else if (operator === 'is_not') query = query.neq('value', value);
-    else if (operator === 'contains') query = query.ilike('value', `%${value}%`);
+      if (operator === 'is') query = query.eq('value', value);
+      else if (operator === 'is_not') query = query.neq('value', value);
+      else if (operator === 'contains') query = query.ilike('value', `%${value}%`);
 
-    const { data: matches, error: matchErr } = await query;
-    if (matchErr)
-      throw new Error(`Custom-field filter failed: ${matchErr.message}`);
+      return query.range(from, to);
+    });
 
-    const contactIds = [...new Set((matches ?? []).map((m) => m.contact_id))];
+    const contactIds = [...new Set(matches.map((m) => m.contact_id))];
     if (contactIds.length === 0) return [];
 
-    const { data, error } = await supabase
-      .from('contacts')
-      .select('*')
-      .in('id', contactIds);
-    if (error) throw new Error(`Failed to fetch contacts: ${error.message}`);
-    return data ?? [];
+    return fetchContactsInChunks(supabase, contactIds);
   }
 
   async function createAndSendBroadcast(payload: BroadcastPayload): Promise<string> {
@@ -462,14 +502,15 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
 
       // ── Step 4: Fetch recipients (joined contact) + preload custom values
       setProgress(30);
-      const { data: recipients, error: recipientsFetchError } = await supabase
-        .from('broadcast_recipients')
-        .select('*, contact:contacts(*)')
-        .eq('broadcast_id', broadcast.id);
-
-      if (recipientsFetchError || !recipients) {
-        throw new Error('Failed to fetch broadcast recipients');
-      }
+      const recipients = await fetchAllPages<
+        Record<string, unknown> & { id: string; contact?: Contact | null }
+      >((from, to) =>
+        supabase
+          .from('broadcast_recipients')
+          .select('*, contact:contacts(*)')
+          .eq('broadcast_id', broadcast.id)
+          .range(from, to),
+      );
 
       const contactIds = recipients
         .map((r) => r.contact?.id)
@@ -480,36 +521,12 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
       );
 
       // Pre-resolve or create conversations for all contacts for INBOX CHAT SYNC
-      const convMap = new Map<string, string>();
-      if (profile?.account_id && contactIds.length > 0) {
-        const { data: existingConvs } = await supabase
-          .from('conversations')
-          .select('id, contact_id')
-          .eq('account_id', profile.account_id)
-          .in('contact_id', contactIds);
-
-        for (const c of existingConvs ?? []) {
-          convMap.set(c.contact_id, c.id);
-        }
-
-        const missingCids = contactIds.filter((cid) => !convMap.has(cid));
-        if (missingCids.length > 0) {
-          const newConvs = missingCids.map((cid) => ({
-            account_id: profile.account_id,
-            user_id: user.id,
-            contact_id: cid,
-            status: 'open',
-          }));
-          const { data: createdConvs } = await supabase
-            .from('conversations')
-            .upsert(newConvs, { onConflict: 'account_id,contact_id' })
-            .select('id, contact_id');
-
-          for (const c of createdConvs ?? []) {
-            convMap.set(c.contact_id, c.id);
-          }
-        }
-      }
+      const convMap = await resolveConversationsForContacts(
+        supabase,
+        profile?.account_id,
+        user.id,
+        contactIds,
+      );
 
       let failedCount = 0;
       const totalRecipients = recipients.length;
@@ -725,19 +742,20 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
 
       setProgress(30);
 
-      // Fetch recipients
-      const { data: recipients, error: rErr } = await supabase
-        .from('broadcast_recipients')
-        .select('*, contact:contacts(*)')
-        .eq('broadcast_id', broadcastId);
-
-      if (rErr || !recipients) throw new Error('Failed to fetch recipients');
-
-      const typedRecipients = recipients as unknown as (Record<string, unknown> & {
-        id: string;
-        status?: string;
-        contact?: Contact | null;
-      })[];
+      // Fetch recipients (paginated past 1,000-row Supabase cap)
+      const typedRecipients = await fetchAllPages<
+        Record<string, unknown> & {
+          id: string;
+          status?: string;
+          contact?: Contact | null;
+        }
+      >((from, to) =>
+        supabase
+          .from('broadcast_recipients')
+          .select('*, contact:contacts(*)')
+          .eq('broadcast_id', broadcastId)
+          .range(from, to),
+      );
 
       // Filter out recipients who already received the message so they are NEVER sent duplicate messages
       const pendingRecipients = typedRecipients.filter(
@@ -761,36 +779,12 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
       const customValueIndex = await fetchCustomValueIndex(supabase, contactIds);
 
       // Pre-resolve conversations
-      const convMap = new Map<string, string>();
-      if (profile?.account_id && contactIds.length > 0) {
-        const { data: existingConvs } = await supabase
-          .from('conversations')
-          .select('id, contact_id')
-          .eq('account_id', profile.account_id)
-          .in('contact_id', contactIds);
-
-        for (const c of existingConvs ?? []) {
-          convMap.set(c.contact_id, c.id);
-        }
-
-        const missingCids = contactIds.filter((cid: string) => !convMap.has(cid));
-        if (missingCids.length > 0) {
-          const newConvs = missingCids.map((cid: string) => ({
-            account_id: profile.account_id,
-            user_id: user.id,
-            contact_id: cid,
-            status: 'open',
-          }));
-          const { data: createdConvs } = await supabase
-            .from('conversations')
-            .upsert(newConvs, { onConflict: 'account_id,contact_id' })
-            .select('id, contact_id');
-
-          for (const c of createdConvs ?? []) {
-            convMap.set(c.contact_id, c.id);
-          }
-        }
-      }
+      const convMap = await resolveConversationsForContacts(
+        supabase,
+        profile?.account_id,
+        user.id,
+        contactIds,
+      );
 
       let failedCount = 0;
       const totalRecipients = pendingRecipients.length;
@@ -938,7 +932,7 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
           30 + Math.round(((i + batch.length) / totalRecipients) * 60);
         setProgress(progressPct);
 
-        if (i + SEND_BATCH_SIZE < recipients.length) {
+        if (i + SEND_BATCH_SIZE < pendingRecipients.length) {
           await sleep(SEND_BATCH_DELAY_MS);
         }
       }
