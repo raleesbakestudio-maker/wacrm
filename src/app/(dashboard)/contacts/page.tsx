@@ -132,7 +132,10 @@ export default function ContactsPage() {
 
     let query = supabase
       .from('contacts')
-      .select('*', { count: 'exact' })
+      .select(
+        (selectedTagId !== 'all' ? '*, contact_tags!inner(tag_id)' : '*') as '*',
+        { count: 'exact' },
+      )
       .order(orderField, { ascending, nullsFirst: false })
       .range(from, to);
 
@@ -141,20 +144,9 @@ export default function ContactsPage() {
       query = query.or(`name.ilike.${term},phone.ilike.${term},email.ilike.${term},company.ilike.${term}`);
     }
 
-    // Filter by specific tag
+    // Filter by specific tag via inner join (scales to unlimited tagged contacts, avoids URL length limits)
     if (selectedTagId !== 'all') {
-      const { data: ctRows } = await supabase
-        .from('contact_tags')
-        .select('contact_id')
-        .eq('tag_id', selectedTagId);
-      const taggedContactIds = Array.from(new Set(ctRows?.map((r) => r.contact_id) ?? []));
-      if (taggedContactIds.length === 0) {
-        setTotalCount(0);
-        setContacts([]);
-        setLoading(false);
-        return;
-      }
-      query = query.in('id', taggedContactIds);
+      query = query.eq('contact_tags.tag_id', selectedTagId);
     } else if (attributeFilter === 'has_tags' || attributeFilter === 'untagged') {
       const { data: allCt } = await supabase.from('contact_tags').select('contact_id');
       const allTaggedIds = Array.from(new Set(allCt?.map((r) => r.contact_id) ?? []));
@@ -336,7 +328,11 @@ export default function ContactsPage() {
 
       let query = supabase
         .from('contacts')
-        .select('id, name, phone, email, company, created_at')
+        .select(
+          (selectedTagId !== 'all'
+            ? 'id, name, phone, email, company, created_at, contact_tags!inner(tag_id)'
+            : 'id, name, phone, email, company, created_at') as 'id, name, phone, email, company, created_at',
+        )
         .order(orderField, { ascending, nullsFirst: false })
         .limit(5000);
 
@@ -346,18 +342,7 @@ export default function ContactsPage() {
       }
 
       if (selectedTagId !== 'all') {
-        const { data: ctRows } = await supabase
-          .from('contact_tags')
-          .select('contact_id')
-          .eq('tag_id', selectedTagId);
-        const taggedContactIds = Array.from(new Set(ctRows?.map((r) => r.contact_id) ?? []));
-        if (taggedContactIds.length === 0) {
-          toast.dismiss('export-csv');
-          toast.error('No contacts to export');
-          setExporting(false);
-          return;
-        }
-        query = query.in('id', taggedContactIds);
+        query = query.eq('contact_tags.tag_id', selectedTagId);
       } else if (attributeFilter === 'has_tags' || attributeFilter === 'untagged') {
         const { data: allCt } = await supabase.from('contact_tags').select('contact_id');
         const allTaggedIds = Array.from(new Set(allCt?.map((r) => r.contact_id) ?? []));
