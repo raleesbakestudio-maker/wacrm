@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import { createClient } from '@/lib/supabase/client';
+import { fetchAllPages } from '@/lib/supabase/pagination';
 import { CustomField, Tag } from '@/types';
 import { Button } from '@/components/ui/button';
 import {
@@ -140,11 +141,15 @@ export function Step2SelectAudience({
         audience.tagIds &&
         audience.tagIds.length > 0
       ) {
-        const { data } = await supabase
-          .from('contact_tags')
-          .select('contact_id')
-          .in('tag_id', audience.tagIds);
-        baseIds = new Set((data ?? []).map((r) => r.contact_id));
+        const tagIds = audience.tagIds;
+        const rows = await fetchAllPages<{ contact_id: string }>((from, to) =>
+          supabase
+            .from('contact_tags')
+            .select('contact_id')
+            .in('tag_id', tagIds)
+            .range(from, to),
+        );
+        baseIds = new Set(rows.map((r) => r.contact_id));
       } else if (
         audience.type === 'custom_field' &&
         audience.customField?.fieldId &&
@@ -176,11 +181,15 @@ export function Step2SelectAudience({
       // Apply exclude tags
       let excludeSet: Set<string> | null = null;
       if (audience.excludeTagIds && audience.excludeTagIds.length > 0) {
-        const { data: excludeRows } = await supabase
-          .from('contact_tags')
-          .select('contact_id')
-          .in('tag_id', audience.excludeTagIds);
-        excludeSet = new Set((excludeRows ?? []).map((r) => r.contact_id));
+        const exIds = audience.excludeTagIds;
+        const excludeRows = await fetchAllPages<{ contact_id: string }>((from, to) =>
+          supabase
+            .from('contact_tags')
+            .select('contact_id')
+            .in('tag_id', exIds)
+            .range(from, to),
+        );
+        excludeSet = new Set(excludeRows.map((r) => r.contact_id));
       }
 
       // Always exclude opted-out contacts
@@ -189,11 +198,15 @@ export function Step2SelectAudience({
         .select('id')
         .ilike('name', '%opted out%');
       if (optedOutTags && optedOutTags.length > 0) {
-        const { data: optedOutRows } = await supabase
-          .from('contact_tags')
-          .select('contact_id')
-          .in('tag_id', optedOutTags.map((t) => t.id));
-        if (optedOutRows && optedOutRows.length > 0) {
+        const ooIds = optedOutTags.map((t) => t.id);
+        const optedOutRows = await fetchAllPages<{ contact_id: string }>((from, to) =>
+          supabase
+            .from('contact_tags')
+            .select('contact_id')
+            .in('tag_id', ooIds)
+            .range(from, to),
+        );
+        if (optedOutRows.length > 0) {
           if (!excludeSet) excludeSet = new Set<string>();
           for (const r of optedOutRows) excludeSet.add(r.contact_id);
         }
