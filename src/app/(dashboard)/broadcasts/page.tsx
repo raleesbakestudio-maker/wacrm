@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useState, useMemo, useRef } from 'react';
+import { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { Broadcast } from '@/types';
 import { Button } from '@/components/ui/button';
+import { PaginationControls } from '@/components/ui/pagination-controls';
 import {
   Table,
   TableBody,
@@ -76,6 +77,9 @@ export default function BroadcastsPage() {
   const searchParams = useSearchParams();
   const canCreate = useCan('send-messages');
   const [broadcasts, setBroadcasts] = useState<Broadcast[]>([]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(25);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -107,29 +111,33 @@ export default function BroadcastsPage() {
   // Used to kick off polling only while something is actively sending.
   const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  async function fetchBroadcasts() {
+  const fetchBroadcasts = useCallback(async () => {
     try {
       // Trigger background check for any due scheduled broadcasts
       void fetch('/api/whatsapp/broadcast/cron', { method: 'POST' }).catch(() => {});
 
       const supabase = createClient();
-      const { data, error: fetchError } = await supabase
+      const from = page * pageSize;
+      const to = from + pageSize - 1;
+      const { data, error: fetchError, count } = await supabase
         .from('broadcasts')
-        .select('*')
-        .order('created_at', { ascending: false });
+        .select('*', { count: 'exact' })
+        .order('created_at', { ascending: false })
+        .range(from, to);
 
       if (fetchError) throw fetchError;
       setBroadcasts(data ?? []);
+      setTotalCount(count ?? 0);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load broadcasts');
     } finally {
       setLoading(false);
     }
-  }
+  }, [page, pageSize]);
 
   useEffect(() => {
     fetchBroadcasts();
-  }, []);
+  }, [fetchBroadcasts]);
 
   const anySending = useMemo(
     () => broadcasts.some((b) => b.status === 'sending'),
@@ -170,7 +178,7 @@ export default function BroadcastsPage() {
       stopPolling();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [anySending]);
+  }, [anySending, fetchBroadcasts]);
 
   return (
     <div className="space-y-6">
@@ -275,7 +283,8 @@ export default function BroadcastsPage() {
               </GatedButton>
             </div>
           ) : (
-            <div className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-900">
+            <div className="space-y-3">
+              <div className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-900">
               <Table>
                 <TableHeader>
                   <TableRow className="border-slate-800 hover:bg-transparent">
@@ -365,6 +374,14 @@ export default function BroadcastsPage() {
                   })}
                 </TableBody>
               </Table>
+            </div>
+              <PaginationControls
+                page={page}
+                pageSize={pageSize}
+                totalCount={totalCount}
+                onPageChange={setPage}
+                onPageSizeChange={setPageSize}
+              />
             </div>
           )}
         </TabsContent>

@@ -1,10 +1,12 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
+import { fetchAllPages } from '@/lib/supabase/pagination';
 import { Broadcast, BroadcastRecipient, RecipientStatus } from '@/types';
 import { Button } from '@/components/ui/button';
+import { PaginationControls } from '@/components/ui/pagination-controls';
 import {
   Table,
   TableBody,
@@ -150,6 +152,11 @@ export default function BroadcastDetailPage() {
 
   const [broadcast, setBroadcast] = useState<Broadcast | null>(null);
   const [recipients, setRecipients] = useState<BroadcastRecipient[]>([]);
+  const [totalRecipientsCount, setTotalRecipientsCount] = useState(0);
+  const [pendingCount, setPendingCount] = useState(0);
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(50);
+  const [exporting, setExporting] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<RecipientStatus | 'all'>(
@@ -159,7 +166,7 @@ export default function BroadcastDetailPage() {
   const [deleting, setDeleting] = useState(false);
   const { sendScheduledBroadcastNow, isProcessing: isSendingScheduled, progress: scheduleProgress } = useBroadcastSending();
 
-  async function fetchData() {
+  const fetchData = useCallback(async () => {
     try {
       const supabase = createClient();
 
@@ -172,58 +179,84 @@ export default function BroadcastDetailPage() {
       if (bcError) throw bcError;
       setBroadcast(bc);
 
-      const { data: recs, error: recsError } = await supabase
+      const from = page * pageSize;
+      const to = from + pageSize - 1;
+      let recsQuery = supabase
         .from('broadcast_recipients')
-        .select('*, contact:contacts(*)')
+        .select('*, contact:contacts(*)', { count: 'exact' })
         .eq('broadcast_id', broadcastId)
-        .order('created_at', { ascending: false });
+        .order('created_at', { ascending: false })
+        .range(from, to);
 
-      if (recsError) throw recsError;
-      setRecipients(recs ?? []);
+      if (statusFilter !== 'all') {
+        recsQuery = recsQuery.eq('status', statusFilter);
+      }
+
+      const [recsRes, pendingRes] = await Promise.all([
+        recsQuery,
+        supabase
+          .from('broadcast_recipients')
+          .select('id', { count: 'exact', head: true })
+          .eq('broadcast_id', broadcastId)
+          .eq('status', 'pending'),
+      ]);
+
+      if (recsRes.error) throw recsRes.error;
+      setRecipients(recsRes.data ?? []);
+      setTotalRecipientsCount(recsRes.count ?? 0);
+      setPendingCount(pendingRes.count ?? 0);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load broadcast');
     } finally {
       setLoading(false);
     }
-  }
+  }, [broadcastId, page, pageSize, statusFilter]);
 
   useEffect(() => {
     fetchData();
-  }, [broadcastId]);
+  }, [fetchData]);
 
-  const filteredRecipients = useMemo(
-    () =>
-      statusFilter === 'all'
-        ? recipients
-        : recipients.filter((r) => r.status === statusFilter),
-    [recipients, statusFilter],
-  );
-
-  function handleExport() {
+  async function handleExport() {
     if (!broadcast) return;
-    const header = [
-      'Contact',
-      'Phone',
-      'Status',
-      'Sent At',
-      'Delivered At',
-      'Read At',
-      'Replied At',
-      'Error',
-    ];
-    const rows = recipients.map((r) => [
-      r.contact?.name ?? '',
-      r.contact?.phone ?? '',
-      r.status,
-      r.sent_at ?? '',
-      r.delivered_at ?? '',
-      r.read_at ?? '',
-      r.replied_at ?? '',
-      r.error_message ?? '',
-    ]);
-    const csv = toCsv([header, ...rows]);
-    const safeName = broadcast.name.replace(/[^a-z0-9-_]+/gi, '-').toLowerCase();
-    downloadBlob(`broadcast-${safeName}-${broadcastId.slice(0, 8)}.csv`, csv);
+    setExporting(true);
+    try {
+      const supabase = createClient();
+      const allRecipients = await fetchAllPages<BroadcastRecipient>((from, to) =>
+        supabase
+          .from('broadcast_recipients')
+          .select('*, contact:contacts(*)')
+          .eq('broadcast_id', broadcastId)
+          .order('created_at', { ascending: false })
+          .range(from, to),
+      );
+      const header = [
+        'Contact',
+        'Phone',
+        'Status',
+        'Sent At',
+        'Delivered At',
+        'Read At',
+        'Replied At',
+        'Error',
+      ];
+      const rows = allRecipients.map((r) => [
+        r.contact?.name ?? '',
+        r.contact?.phone ?? '',
+        r.status,
+        r.sent_at ?? '',
+        r.delivered_at ?? '',
+        r.read_at ?? '',
+        r.replied_at ?? '',
+        r.error_message ?? '',
+      ]);
+      const csv = toCsv([header, ...rows]);
+      const safeName = broadcast.name.replace(/[^a-z0-9-_]+/gi, '-').toLowerCase();
+      downloadBlob(`broadcast-${safeName}-${broadcastId.slice(0, 8)}.csv`, csv);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to export recipients');
+    } finally {
+      setExporting(false);
+    }
   }
 
   async function handleDelete() {
@@ -402,7 +435,7 @@ export default function BroadcastDetailPage() {
       )}
 
       {/* Retry Failed / Incomplete Broadcast Option */}
-      {broadcast.status === 'failed' && recipients.some((r) => r.status === 'pending') && (
+      {broadcast.status === 'failed' && pendingCount > 0 && (
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/10 p-4">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-red-500/20 text-red-400">
@@ -413,7 +446,7 @@ export default function BroadcastDetailPage() {
                 Incomplete Broadcast (ബാക്കിയുള്ള മെസ്സേജുകൾ അയച്ചിട്ടില്ല)
               </p>
               <p className="text-xs text-red-300">
-                {recipients.filter((r) => r.status === 'pending').length} contacts are still pending. Click retry to send remaining messages.
+                {pendingCount.toLocaleString()} contacts are still pending. Click retry to send remaining messages.
               </p>
             </div>
           </div>
@@ -436,7 +469,7 @@ export default function BroadcastDetailPage() {
               </>
             ) : (
               <>
-                <Send className="h-4 w-4 mr-1.5" /> Retry Sending ({recipients.filter((r) => r.status === 'pending').length} Pending)
+                <Send className="h-4 w-4 mr-1.5" /> Retry Sending ({pendingCount.toLocaleString()} Pending)
               </>
             )}
           </Button>
@@ -495,8 +528,8 @@ export default function BroadcastDetailPage() {
       <div className="rounded-xl border border-slate-800 bg-slate-900">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-4 py-3">
           <h2 className="text-sm font-medium text-white">
-            Recipients ({filteredRecipients.length}
-            {statusFilter !== 'all' ? ` of ${recipients.length}` : ''})
+            Recipients ({totalRecipientsCount.toLocaleString()}
+            {statusFilter !== 'all' ? ` of ${broadcast.total_recipients.toLocaleString()}` : ''})
           </h2>
           <div className="flex items-center gap-2">
             <DropdownMenu>
@@ -517,7 +550,10 @@ export default function BroadcastDetailPage() {
               </DropdownMenuTrigger>
               <DropdownMenuContent className="border-slate-700 bg-slate-900">
                 <DropdownMenuItem
-                  onClick={() => setStatusFilter('all')}
+                  onClick={() => {
+                    setStatusFilter('all');
+                    setPage(0);
+                  }}
                   className={
                     statusFilter === 'all' ? 'text-primary' : 'text-slate-300'
                   }
@@ -527,7 +563,10 @@ export default function BroadcastDetailPage() {
                 {RECIPIENT_STATUSES.map((s) => (
                   <DropdownMenuItem
                     key={s}
-                    onClick={() => setStatusFilter(s)}
+                    onClick={() => {
+                      setStatusFilter(s);
+                      setPage(0);
+                    }}
                     className={
                       statusFilter === s
                         ? 'text-primary'
@@ -544,39 +583,44 @@ export default function BroadcastDetailPage() {
               variant="outline"
               size="sm"
               onClick={handleExport}
-              disabled={recipients.length === 0}
+              disabled={broadcast.total_recipients === 0 || exporting}
               className="border-slate-700 text-slate-300 hover:bg-slate-800"
             >
-              <Download className="h-3.5 w-3.5" />
-              Export CSV
+              {exporting ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5" />
+              )}
+              {exporting ? 'Exporting...' : 'Export CSV'}
             </Button>
           </div>
         </div>
 
-        {filteredRecipients.length === 0 ? (
+        {recipients.length === 0 ? (
           <div className="flex h-32 items-center justify-center">
             <p className="text-sm text-slate-400">
-              {recipients.length === 0
+              {statusFilter === 'all'
                 ? 'No recipients found.'
                 : 'No recipients match this filter.'}
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow className="border-slate-800 hover:bg-transparent">
-                  <TableHead className="text-slate-400">Contact</TableHead>
-                  <TableHead className="text-slate-400">Phone</TableHead>
-                  <TableHead className="text-slate-400">Status</TableHead>
-                  <TableHead className="text-slate-400">Sent</TableHead>
-                  <TableHead className="text-slate-400">Delivered</TableHead>
-                  <TableHead className="text-slate-400">Read</TableHead>
-                  <TableHead className="text-slate-400">Error</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredRecipients.map((recipient) => {
+          <div className="space-y-3">
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow className="border-slate-800 hover:bg-transparent">
+                    <TableHead className="text-slate-400">Contact</TableHead>
+                    <TableHead className="text-slate-400">Phone</TableHead>
+                    <TableHead className="text-slate-400">Status</TableHead>
+                    <TableHead className="text-slate-400">Sent</TableHead>
+                    <TableHead className="text-slate-400">Delivered</TableHead>
+                    <TableHead className="text-slate-400">Read</TableHead>
+                    <TableHead className="text-slate-400">Error</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {recipients.map((recipient) => {
                   const rStatus = getRecipientStatus(recipient.status);
                   return (
                     <TableRow key={recipient.id} className="border-slate-800">
@@ -614,8 +658,19 @@ export default function BroadcastDetailPage() {
                     </TableRow>
                   );
                 })}
-              </TableBody>
-            </Table>
+                </TableBody>
+              </Table>
+            </div>
+            <div className="px-4 pb-4">
+              <PaginationControls
+                page={page}
+                pageSize={pageSize}
+                totalCount={totalRecipientsCount}
+                onPageChange={setPage}
+                onPageSizeChange={setPageSize}
+                pageSizeOptions={[25, 50, 100]}
+              />
+            </div>
           </div>
         )}
       </div>
