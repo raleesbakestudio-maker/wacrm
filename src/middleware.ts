@@ -8,6 +8,7 @@ export async function middleware(request: NextRequest) {
   // they authenticate via Meta HMAC signature or CRON_SECRET, not cookies.
   if (
     pathname.startsWith('/api/whatsapp/webhook') ||
+    pathname.startsWith('/api/whatsapp/external') ||
     pathname.endsWith('/cron')
   ) {
     return NextResponse.next({ request })
@@ -76,6 +77,7 @@ export async function middleware(request: NextRequest) {
     !user &&
     request.nextUrl.pathname.startsWith('/api/whatsapp/') &&
     !request.nextUrl.pathname.includes('/webhook') &&
+    !request.nextUrl.pathname.startsWith('/api/whatsapp/external') &&
     !request.nextUrl.pathname.includes('/cron')
   ) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
