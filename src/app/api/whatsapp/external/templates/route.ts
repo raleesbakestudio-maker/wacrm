@@ -72,7 +72,7 @@ export async function GET(request: Request) {
             headerFormat === 'IMAGE' ||
             headerFormat === 'VIDEO' ||
             headerFormat === 'DOCUMENT'
-              ? headerFormat
+              ? headerFormat.toLowerCase()
               : null
 
           await admin.from('message_templates').upsert(
@@ -85,10 +85,10 @@ export async function GET(request: Request) {
               category: t.category,
               meta_template_id: t.id,
               header_type: headerType,
-              header_content: headerType === 'TEXT' ? header?.text ?? null : null,
+              header_content: headerType === 'text' ? header?.text ?? null : null,
               body_text: body?.text ?? '',
               footer_text: footer?.text ?? null,
-              last_synced_at: new Date().toISOString(),
+              updated_at: new Date().toISOString(),
             },
             { onConflict: 'user_id,name,language' },
           )
@@ -99,7 +99,7 @@ export async function GET(request: Request) {
     const { data: templates, error } = await admin
       .from('message_templates')
       .select(
-        'id, name, language, status, category, body_text, header_type, header_content, footer_text, sample_values, rejection_reason, last_synced_at',
+        'id, name, language, status, category, body_text, header_type, header_content, footer_text, sample_values, rejection_reason, updated_at',
       )
       .eq('account_id', config.account_id)
       .order('name', { ascending: true })
