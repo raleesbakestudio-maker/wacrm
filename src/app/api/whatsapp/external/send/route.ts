@@ -143,7 +143,6 @@ export async function POST(request: Request) {
             account_id: config.account_id,
             phone: workingPhone,
             name: body.name?.trim() || workingPhone,
-            source: 'crm_external',
           })
           .select('id, name, phone')
           .single()
