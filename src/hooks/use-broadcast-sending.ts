@@ -432,6 +432,7 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
 
       const isScheduled = Boolean(payload.scheduled_at);
       const initialStatus = isScheduled ? 'scheduled' : 'sending';
+      let lastLockRefresh = Date.now();
 
       const { data: broadcast, error: broadcastError } = await supabase
         .from('broadcasts')
@@ -450,6 +451,7 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
             excludeTagIds: payload.audience.excludeTagIds,
           },
           status: initialStatus,
+          cron_locked_at: isScheduled ? null : new Date().toISOString(),
           scheduled_at: payload.scheduled_at || null,
           total_recipients: contacts.length,
           sent_count: 0,
@@ -678,6 +680,15 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
           30 + Math.round(((i + batch.length) / totalRecipients) * 60);
         setProgress(progressPct);
 
+        // Keep cron_locked_at fresh so the background cron never steals an active browser send.
+        if (Date.now() - lastLockRefresh >= 30_000) {
+          lastLockRefresh = Date.now();
+          void supabase
+            .from('broadcasts')
+            .update({ cron_locked_at: new Date().toISOString() })
+            .eq('id', broadcast.id);
+        }
+
         if (i + SEND_BATCH_SIZE < recipients.length) {
           await sleep(SEND_BATCH_DELAY_MS);
         }
@@ -688,7 +699,7 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
       const finalStatus = failedCount === totalRecipients ? 'failed' : 'sent';
       await supabase
         .from('broadcasts')
-        .update({ status: finalStatus })
+        .update({ status: finalStatus, cron_locked_at: null })
         .eq('id', broadcast.id);
 
       setProgress(100);
@@ -734,11 +745,22 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
 
       const templateBody = templateRow?.body_text ?? '';
 
-      // Update broadcast status to sending
-      await supabase
+      // Atomically claim the broadcast so the server cron and browser never send in parallel.
+      const nowIso = new Date().toISOString();
+      const twoMinAgoIso = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+      const { data: claimed } = await supabase
         .from('broadcasts')
-        .update({ status: 'sending' })
-        .eq('id', broadcastId);
+        .update({ status: 'sending', cron_locked_at: nowIso })
+        .eq('id', broadcastId)
+        .or(`cron_locked_at.is.null,cron_locked_at.lte.${twoMinAgoIso}`)
+        .select('id')
+        .maybeSingle();
+
+      if (!claimed) {
+        throw new Error('This broadcast is already being sent in the background.');
+      }
+
+      let lastLockRefresh = Date.now();
 
       setProgress(30);
 
@@ -766,7 +788,7 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
         // All recipients were already sent!
         await supabase
           .from('broadcasts')
-          .update({ status: 'sent', updated_at: new Date().toISOString() })
+          .update({ status: 'sent', cron_locked_at: null, updated_at: new Date().toISOString() })
           .eq('id', broadcastId);
         setProgress(100);
         setIsProcessing(false);
@@ -932,6 +954,15 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
           30 + Math.round(((i + batch.length) / totalRecipients) * 60);
         setProgress(progressPct);
 
+        // Keep cron_locked_at fresh so the background cron never steals an active browser send.
+        if (Date.now() - lastLockRefresh >= 30_000) {
+          lastLockRefresh = Date.now();
+          void supabase
+            .from('broadcasts')
+            .update({ cron_locked_at: new Date().toISOString() })
+            .eq('id', broadcastId);
+        }
+
         if (i + SEND_BATCH_SIZE < pendingRecipients.length) {
           await sleep(SEND_BATCH_DELAY_MS);
         }
@@ -941,10 +972,16 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
       const finalStatus = failedCount === totalRecipients ? 'failed' : 'sent';
       await supabase
         .from('broadcasts')
-        .update({ status: finalStatus })
+        .update({ status: finalStatus, cron_locked_at: null })
         .eq('id', broadcastId);
 
       setProgress(100);
+    } catch (err) {
+      await supabase
+        .from('broadcasts')
+        .update({ cron_locked_at: null })
+        .eq('id', broadcastId);
+      throw err;
     } finally {
       setIsProcessing(false);
     }
