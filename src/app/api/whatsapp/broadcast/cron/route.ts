@@ -214,7 +214,20 @@ async function handleCron(request?: Request) {
           break;
         }
 
-        const batch = pendingRecipients.slice(i, i + SEND_BATCH_SIZE);
+        const rawBatch = pendingRecipients.slice(i, i + SEND_BATCH_SIZE);
+
+        // Atomically claim rows ('pending' -> 'sending') so no concurrent worker/browser can send duplicates.
+        const rawIds = rawBatch.map((r) => r.id);
+        const { data: claimedRows } = await admin
+          .from('broadcast_recipients')
+          .update({ status: 'sending' })
+          .in('id', rawIds)
+          .eq('status', 'pending')
+          .select('id');
+        const claimedSet = new Set((claimedRows ?? []).map((r) => r.id));
+        const batch = rawBatch.filter((r) => claimedSet.has(r.id));
+        if (batch.length === 0) continue;
+
         const messageInserts: {
           conversation_id: string;
           sender_type: 'agent';

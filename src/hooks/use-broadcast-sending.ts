@@ -534,7 +534,20 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
       const totalRecipients = recipients.length;
 
       for (let i = 0; i < recipients.length; i += SEND_BATCH_SIZE) {
-        const batch = recipients.slice(i, i + SEND_BATCH_SIZE);
+        const rawBatch = recipients.slice(i, i + SEND_BATCH_SIZE);
+
+        // Atomically claim rows ('pending' -> 'sending') so no other worker/cron can send duplicates.
+        const rawIds = rawBatch.map((r) => r.id);
+        const { data: claimedRows } = await supabase
+          .from('broadcast_recipients')
+          .update({ status: 'sending' })
+          .in('id', rawIds)
+          .eq('status', 'pending')
+          .select('id');
+        const claimedSet = new Set((claimedRows ?? []).map((r) => r.id));
+        const batch = rawBatch.filter((r) => claimedSet.has(r.id));
+
+        if (batch.length === 0) continue;
 
         const apiRecipients = batch
           .filter((r) => r.contact?.phone)
@@ -781,9 +794,9 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
           .range(from, to),
       );
 
-      // Filter out recipients who already received the message so they are NEVER sent duplicate messages
+      // Filter out recipients who already received the message or are currently sending
       const pendingRecipients = typedRecipients.filter(
-        (r) => !['sent', 'delivered', 'read'].includes(r.status as string)
+        (r) => !['sent', 'delivered', 'read', 'replied', 'sending'].includes(r.status as string)
       );
 
       if (pendingRecipients.length === 0) {
@@ -814,7 +827,20 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
       const totalRecipients = pendingRecipients.length;
 
       for (let i = 0; i < pendingRecipients.length; i += SEND_BATCH_SIZE) {
-        const batch = pendingRecipients.slice(i, i + SEND_BATCH_SIZE);
+        const rawBatch = pendingRecipients.slice(i, i + SEND_BATCH_SIZE);
+
+        // Atomically claim rows ('pending' | 'failed' -> 'sending') so no other worker/cron can send duplicates.
+        const rawIds = rawBatch.map((r) => r.id);
+        const { data: claimedRows } = await supabase
+          .from('broadcast_recipients')
+          .update({ status: 'sending' })
+          .in('id', rawIds)
+          .in('status', ['pending', 'failed'])
+          .select('id');
+        const claimedSet = new Set((claimedRows ?? []).map((r) => r.id));
+        const batch = rawBatch.filter((r) => claimedSet.has(r.id));
+
+        if (batch.length === 0) continue;
 
         const apiRecipients = batch
           .filter((r) => r.contact?.phone)
