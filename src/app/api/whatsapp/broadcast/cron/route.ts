@@ -70,13 +70,13 @@ async function handleCron(request?: Request) {
 
   const admin = supabaseAdmin();
   const now = new Date().toISOString();
-  const twoMinAgo = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+  const fiveMinAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString();
 
-  // Find due scheduled broadcasts, or 'sending' broadcasts whose cron_locked_at is null or stale (>2 min)
+  // Find due scheduled broadcasts, or 'sending' broadcasts whose cron_locked_at is null or stale (>5 min)
   const { data: dueBroadcasts, error } = await admin
     .from('broadcasts')
     .select('*')
-    .or(`and(status.eq.scheduled,scheduled_at.lte.${now}),and(status.eq.sending,cron_locked_at.is.null),and(status.eq.sending,cron_locked_at.lte.${twoMinAgo})`)
+    .or(`and(status.eq.scheduled,scheduled_at.lte.${now}),and(status.eq.sending,cron_locked_at.is.null),and(status.eq.sending,cron_locked_at.lte.${fiveMinAgo})`)
     .order('created_at', { ascending: true })
     .limit(5);
 
@@ -96,7 +96,7 @@ async function handleCron(request?: Request) {
       .from('broadcasts')
       .update({ status: 'sending', cron_locked_at: now, updated_at: now })
       .eq('id', broadcast.id)
-      .or(`status.eq.scheduled,and(status.eq.sending,cron_locked_at.is.null),and(status.eq.sending,cron_locked_at.lte.${twoMinAgo})`)
+      .or(`status.eq.scheduled,and(status.eq.sending,cron_locked_at.is.null),and(status.eq.sending,cron_locked_at.lte.${fiveMinAgo})`)
       .select('id')
       .maybeSingle();
 

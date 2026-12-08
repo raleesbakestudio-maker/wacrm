@@ -652,16 +652,18 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
 
           if (messageInserts.length > 0) {
             await supabase.from('messages').insert(messageInserts);
-            for (const cu of convUpdates) {
-              await supabase
-                .from('conversations')
-                .update({
-                  last_message_text: cu.last_message_text,
-                  last_message_at: cu.last_message_at,
-                  updated_at: cu.last_message_at,
-                })
-                .eq('id', cu.id);
-            }
+            await Promise.all(
+              convUpdates.map((cu) =>
+                supabase
+                  .from('conversations')
+                  .update({
+                    last_message_text: cu.last_message_text,
+                    last_message_at: cu.last_message_at,
+                    updated_at: cu.last_message_at,
+                  })
+                  .eq('id', cu.id),
+              ),
+            );
           }
         } catch (err) {
           for (const recipient of batch) {
@@ -681,9 +683,9 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
         setProgress(progressPct);
 
         // Keep cron_locked_at fresh so the background cron never steals an active browser send.
-        if (Date.now() - lastLockRefresh >= 30_000) {
+        if (Date.now() - lastLockRefresh >= 15_000) {
           lastLockRefresh = Date.now();
-          void supabase
+          await supabase
             .from('broadcasts')
             .update({ cron_locked_at: new Date().toISOString() })
             .eq('id', broadcast.id);
@@ -747,12 +749,12 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
 
       // Atomically claim the broadcast so the server cron and browser never send in parallel.
       const nowIso = new Date().toISOString();
-      const twoMinAgoIso = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+      const fiveMinAgoIso = new Date(Date.now() - 5 * 60 * 1000).toISOString();
       const { data: claimed } = await supabase
         .from('broadcasts')
         .update({ status: 'sending', cron_locked_at: nowIso })
         .eq('id', broadcastId)
-        .or(`cron_locked_at.is.null,cron_locked_at.lte.${twoMinAgoIso}`)
+        .or(`cron_locked_at.is.null,cron_locked_at.lte.${fiveMinAgoIso}`)
         .select('id')
         .maybeSingle();
 
@@ -926,16 +928,18 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
 
           if (messageInserts.length > 0) {
             await supabase.from('messages').insert(messageInserts);
-            for (const cu of convUpdates) {
-              await supabase
-                .from('conversations')
-                .update({
-                  last_message_text: cu.last_message_text,
-                  last_message_at: cu.last_message_at,
-                  updated_at: cu.last_message_at,
-                })
-                .eq('id', cu.id);
-            }
+            await Promise.all(
+              convUpdates.map((cu) =>
+                supabase
+                  .from('conversations')
+                  .update({
+                    last_message_text: cu.last_message_text,
+                    last_message_at: cu.last_message_at,
+                    updated_at: cu.last_message_at,
+                  })
+                  .eq('id', cu.id),
+              ),
+            );
           }
         } catch (err) {
           for (const recipient of batch) {
@@ -955,9 +959,9 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
         setProgress(progressPct);
 
         // Keep cron_locked_at fresh so the background cron never steals an active browser send.
-        if (Date.now() - lastLockRefresh >= 30_000) {
+        if (Date.now() - lastLockRefresh >= 15_000) {
           lastLockRefresh = Date.now();
-          void supabase
+          await supabase
             .from('broadcasts')
             .update({ cron_locked_at: new Date().toISOString() })
             .eq('id', broadcastId);
