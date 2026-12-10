@@ -3,7 +3,6 @@ import { createClient } from '@/lib/supabase/server'
 import { sendTextMessage, sendTemplateMessage, sendMediaMessage, type MediaKind } from '@/lib/whatsapp/meta-api'
 import { decrypt, encrypt, isLegacyFormat } from '@/lib/whatsapp/encryption'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
-import { tagAdLinks } from '@/lib/whatsapp/ad-attribution'
 import {
   sanitizePhoneForMeta,
   isValidE164,
@@ -45,7 +44,7 @@ export async function POST(request: Request) {
     const {
       conversation_id,
       message_type,
-      content_text: requestedText,
+      content_text,
       media_url,
       template_name,
       template_language,
@@ -53,7 +52,6 @@ export async function POST(request: Request) {
       template_message_params,
       reply_to_message_id,
     } = body
-    let content_text = requestedText
 
     if (!conversation_id || !message_type) {
       return NextResponse.json(
@@ -102,16 +100,6 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { error: 'Contact phone number not found' },
         { status: 400 }
-      )
-    }
-
-    // Typed and quick-reply messages carry the contact's ad id on our own links too.
-    if (content_text) {
-      content_text = await tagAdLinks(
-        supabaseAdmin(),
-        conversation.account_id,
-        contact.id,
-        content_text
       )
     }
 

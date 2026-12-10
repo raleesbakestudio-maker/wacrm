@@ -7,7 +7,6 @@ import {
   isRecipientNotAllowedError,
 } from '@/lib/whatsapp/phone-utils'
 import { supabaseAdmin } from './admin-client'
-import { tagAdLinks } from '@/lib/whatsapp/ad-attribution'
 
 // ------------------------------------------------------------
 // Automation-side Meta sender.
@@ -60,9 +59,6 @@ type SendInput =
 
 async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: string }> {
   const db = supabaseAdmin()
-  if (input.kind === 'text') {
-    input = { ...input, text: await tagAdLinks(db, input.accountId, input.contactId, input.text) }
-  }
 
   // Scope the contact + config lookups by account_id, not user_id.
   // The engine uses the service-role client (bypassing RLS); without

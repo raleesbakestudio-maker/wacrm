@@ -15,7 +15,6 @@ import {
   isRecipientNotAllowedError,
 } from '@/lib/whatsapp/phone-utils'
 import { supabaseAdmin } from './admin-client'
-import { tagAdLinks } from '@/lib/whatsapp/ad-attribution'
 
 // ------------------------------------------------------------
 // Flows-side Meta sender (interactive variants).
@@ -62,7 +61,6 @@ export async function engineSendText(
   args: SendTextEngineArgs,
 ): Promise<{ whatsapp_message_id: string }> {
   const db = supabaseAdmin()
-  args = { ...args, text: await tagAdLinks(db, args.accountId, args.contactId, args.text) }
 
   const { data: contact, error: contactErr } = await db
     .from('contacts')
@@ -172,9 +170,6 @@ export async function engineSendMedia(
   args: SendMediaEngineArgs,
 ): Promise<{ whatsapp_message_id: string }> {
   const db = supabaseAdmin()
-  if (args.caption) {
-    args = { ...args, caption: await tagAdLinks(db, args.accountId, args.contactId, args.caption) }
-  }
 
   const { data: contact, error: contactErr } = await db
     .from('contacts')
@@ -324,10 +319,6 @@ async function sendInteractiveViaMeta(
   input: SendInput,
 ): Promise<{ whatsapp_message_id: string }> {
   const db = supabaseAdmin()
-  input = {
-    ...input,
-    bodyText: await tagAdLinks(db, input.accountId, input.contactId, input.bodyText),
-  }
 
   // Scope the contact + whatsapp_config lookups by account_id —
   // same defense-in-depth rationale as automations/meta-send.ts.
