@@ -1,6 +1,7 @@
 import { NextResponse, after } from 'next/server'
 
 export const maxDuration = 60
+import { saveAdReferral, type AdReferral } from '@/lib/whatsapp/ad-attribution'
 import { createClient } from '@supabase/supabase-js'
 import { decrypt, encrypt, isLegacyFormat } from '@/lib/whatsapp/encryption'
 import { getMediaUrl, downloadMedia } from '@/lib/whatsapp/meta-api'
@@ -58,6 +59,8 @@ interface WhatsAppMessage {
   }
   /** Present when the customer swipe-replies to one of our messages. */
   context?: { id: string }
+  /** Present on the first message after a Click-to-WhatsApp ad. */
+  referral?: AdReferral
 }
 
 interface WhatsAppWebhookEntry {
@@ -588,6 +591,15 @@ async function processMessage(
   )
   if (!contactOutcome) return
   const contactRecord = contactOutcome.contact
+
+  // Before any bot reply is sent, so its links can carry the ad id.
+  await saveAdReferral(
+    supabaseAdmin(),
+    accountId,
+    configOwnerUserId,
+    contactRecord.id,
+    message.referral
+  )
 
   // Find or create conversation
   const conversation = await findOrCreateConversation(
