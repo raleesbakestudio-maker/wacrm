@@ -8,6 +8,8 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 const FIELD = 'ad_id'
 /** Tracking may never hold a reply back longer than this. */
 const WAIT_MS = 1500
+/** Meta rejects captions and button-message bodies longer than this. */
+const CAPTION_LIMIT = 1024
 /** An ad click older than this is no longer credited. */
 const KEEP_DAYS = 30
 const OUR_LINK = /https?:\/\/(?:class|crm|bakingclass)\.raleesbakestudio\.com\/[^\s*_<>"'`]*(?:_[^\s*_<>"'`]+)*/gi
@@ -122,7 +124,9 @@ async function tag(
     const [adId, seen] = String(data?.value ?? '').split('|')
     if (!/^\d{6,}$/.test(adId)) return text
     if (seen && Date.now() - Date.parse(seen) > KEEP_DAYS * 86_400_000) return text
-    return addAdParams(text, adId)
+    const tagged = addAdParams(text, adId)
+    // Never let the added parameters push a message over Meta's limit.
+    return text.length <= CAPTION_LIMIT && tagged.length > CAPTION_LIMIT ? text : tagged
   } catch (err) {
     console.error('[ad-attribution] could not tag links:', err)
     return text

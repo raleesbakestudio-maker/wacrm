@@ -4,6 +4,7 @@ import {
   sendMediaMessage,
   type MediaKind,
 } from '@/lib/whatsapp/meta-api'
+import { tagAdLinks } from '@/lib/whatsapp/ad-attribution'
 import type { QuickReply } from '@/types'
 
 export interface QuickReplyDispatchInput {
@@ -13,6 +14,7 @@ export interface QuickReplyDispatchInput {
   toPhone: string
   inboundText: string
   conversationId: string
+  contactId: string
 }
 
 /**
@@ -49,6 +51,11 @@ export async function matchAndSendQuickReply(
   if (!match) return false
 
   try {
+    // The contact's ad id goes on our own links, same as every other bot reply.
+    const message = match.message
+      ? await tagAdLinks(supabaseAdmin(), input.accountId, input.contactId, match.message)
+      : match.message
+
     const hasMedia = match.media_url && match.media_type && match.media_type !== 'none'
 
     if (hasMedia) {
@@ -74,19 +81,19 @@ export async function matchAndSendQuickReply(
         })
 
         // Send accompanying text explanation if present
-        if (match.message?.trim()) {
+        if (message?.trim()) {
           const textRes = await sendTextMessage({
             phoneNumberId: input.phoneNumberId,
             accessToken: input.accessToken,
             to: input.toPhone,
-            text: match.message.trim(),
+            text: message.trim(),
           })
 
           await supabaseAdmin().from('messages').insert({
             conversation_id: input.conversationId,
             sender_type: 'bot',
             content_type: 'text',
-            content_text: match.message.trim(),
+            content_text: message.trim(),
             message_id: textRes.messageId,
             status: 'sent',
           })
@@ -99,7 +106,7 @@ export async function matchAndSendQuickReply(
           to: input.toPhone,
           kind,
           link: match.media_url!,
-          caption: match.message || undefined,
+          caption: message || undefined,
           filename: match.media_filename || undefined,
         })
 
@@ -107,7 +114,7 @@ export async function matchAndSendQuickReply(
           conversation_id: input.conversationId,
           sender_type: 'bot',
           content_type: kind,
-          content_text: match.message || null,
+          content_text: message || null,
           media_url: match.media_url,
           message_id: mediaRes.messageId,
           status: 'sent',
@@ -119,14 +126,14 @@ export async function matchAndSendQuickReply(
         phoneNumberId: input.phoneNumberId,
         accessToken: input.accessToken,
         to: input.toPhone,
-        text: match.message,
+        text: message,
       })
 
       await supabaseAdmin().from('messages').insert({
         conversation_id: input.conversationId,
         sender_type: 'bot',
         content_type: 'text',
-        content_text: match.message,
+        content_text: message,
         message_id: textRes.messageId,
         status: 'sent',
       })
@@ -136,7 +143,7 @@ export async function matchAndSendQuickReply(
     await supabaseAdmin()
       .from('conversations')
       .update({
-        last_message_text: match.message || `[${match.media_type}]`,
+        last_message_text: message || `[${match.media_type}]`,
         last_message_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       })

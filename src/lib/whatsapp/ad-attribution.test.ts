@@ -30,6 +30,27 @@ describe('addAdParams', () => {
   })
 })
 
+describe('message length', () => {
+  const withValue = {
+    from: (table: string) => {
+      const q: Record<string, unknown> = {}
+      for (const k of ['select', 'eq', 'order']) q[k] = () => q
+      q.limit = async () => ({ data: table === 'custom_fields' ? [{ id: 'f' }] : [] })
+      q.maybeSingle = async () => ({ data: { value: `${ID}|${new Date().toISOString()}` } })
+      return q
+    },
+  } as never
+  const link = 'https://crm.raleesbakestudio.com/49bot'
+
+  it('tags a short message', async () => {
+    expect(await tagAdLinks(withValue, 'a', 'c', link)).toBe(`${link}?ad_id=${ID}`)
+  })
+  it('leaves a message alone when tagging would pass the caption limit', async () => {
+    const long = `${'x'.repeat(1020 - link.length)} ${link}`
+    expect(await tagAdLinks(withValue, 'a', 'c', long)).toBe(long)
+  })
+})
+
 describe('tracking never blocks a message', () => {
   const link = 'https://crm.raleesbakestudio.com/49bot'
   const broken = { from: () => { throw new Error('db down') } } as never

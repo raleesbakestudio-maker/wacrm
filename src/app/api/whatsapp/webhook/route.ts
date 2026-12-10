@@ -857,6 +857,7 @@ async function processMessage(
       toPhone: contactRecord.phone,
       inboundText,
       conversationId: conversation.id,
+      contactId: contactRecord.id,
     }).catch((err) => console.error('[quick-replies] auto-reply failed:', err))
   }
 
