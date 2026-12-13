@@ -66,6 +66,7 @@ export interface AccountMember {
   avatar_url: string | null;
   role: AccountRole;
   allowed_features?: string[] | null;
+  round_robin_eligible?: boolean;
   joined_at: string;
 }
 

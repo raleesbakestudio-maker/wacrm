@@ -1215,8 +1215,29 @@ async function findOrCreateConversation(
     .single()
 
   if (!findError && existing) {
+    if (!existing.assigned_agent_id) {
+      const { data: nextAgentId } = await supabaseAdmin().rpc(
+        'claim_next_round_robin_agent',
+        { p_account_id: accountId },
+      )
+      if (nextAgentId) {
+        const { data: updated } = await supabaseAdmin()
+          .from('conversations')
+          .update({ assigned_agent_id: nextAgentId })
+          .eq('id', existing.id)
+          .is('assigned_agent_id', null)
+          .select()
+          .maybeSingle()
+        if (updated) return updated
+      }
+    }
     return existing
   }
+
+  const { data: nextAgentId } = await supabaseAdmin().rpc(
+    'claim_next_round_robin_agent',
+    { p_account_id: accountId },
+  )
 
   // Create new conversation. Same tenancy + audit split as
   // findOrCreateContact above.
@@ -1226,6 +1247,7 @@ async function findOrCreateConversation(
       account_id: accountId,
       user_id: configOwnerUserId,
       contact_id: contactId,
+      ...(nextAgentId ? { assigned_agent_id: nextAgentId } : {}),
     })
     .select()
     .single()

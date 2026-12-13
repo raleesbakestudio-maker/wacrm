@@ -41,6 +41,7 @@ export async function PATCH(
       role?: unknown;
       allowed_features?: string[] | null;
       allowedFeatures?: string[] | null;
+      round_robin_eligible?: unknown;
       password?: string;
     } | null;
 
@@ -132,6 +133,29 @@ export async function PATCH(
         console.error("[PATCH /api/account/members/[userId]] permissions error:", permError);
         return NextResponse.json(
           { error: "Failed to update member permissions" },
+          { status: 500 },
+        );
+      }
+    }
+
+    if (body.round_robin_eligible !== undefined) {
+      if (typeof body.round_robin_eligible !== "boolean") {
+        return NextResponse.json(
+          { error: "'round_robin_eligible' must be a boolean" },
+          { status: 400 },
+        );
+      }
+      const admin = supabaseAdmin();
+      const { error: rrError } = await admin
+        .from("profiles")
+        .update({ round_robin_eligible: body.round_robin_eligible })
+        .eq("user_id", userId)
+        .eq("account_id", ctx.accountId);
+
+      if (rrError) {
+        console.error("[PATCH /api/account/members/[userId]] round_robin_eligible error:", rrError);
+        return NextResponse.json(
+          { error: "Failed to update lead eligibility" },
           { status: 500 },
         );
       }

@@ -74,6 +74,7 @@ interface Member {
   avatar_url: string | null;
   role: AccountRole;
   allowed_features?: string[] | null;
+  round_robin_eligible?: boolean;
   joined_at: string;
 }
 
@@ -162,16 +163,28 @@ export function MembersTab() {
   const [pendingMemberAction, setPendingMemberAction] = useState<string | null>(
     null,
   );
+  const [roundRobinEnabled, setRoundRobinEnabled] = useState(false);
+  const [savingRoundRobin, setSavingRoundRobin] = useState(false);
 
   const loadEverything = useCallback(async () => {
     setLoadError(null);
     try {
-      const [mres, ires] = await Promise.all([
+      const [mres, ires, ares] = await Promise.all([
         fetch('/api/account/members', { cache: 'no-store' }),
         canManage
           ? fetch('/api/account/invitations', { cache: 'no-store' })
           : Promise.resolve(null),
+        fetch('/api/account', { cache: 'no-store' }),
       ]);
+
+      if (ares.ok) {
+        const adata = (await ares.json().catch(() => null)) as {
+          account?: { round_robin_enabled?: boolean };
+        } | null;
+        if (adata?.account) {
+          setRoundRobinEnabled(Boolean(adata.account.round_robin_enabled));
+        }
+      }
 
       if (!mres.ok) {
         const payload = await mres.json().catch(() => ({}));
@@ -206,6 +219,75 @@ export function MembersTab() {
   useEffect(() => {
     void loadEverything();
   }, [loadEverything]);
+
+  async function handleToggleRoundRobin() {
+    const next = !roundRobinEnabled;
+    setSavingRoundRobin(true);
+    setRoundRobinEnabled(next);
+    try {
+      const res = await fetch('/api/account', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ round_robin_enabled: next }),
+      });
+      if (!res.ok) {
+        setRoundRobinEnabled(!next);
+        const payload = await res.json().catch(() => ({}));
+        toast.error(payload.error || 'Failed to update Round-Robin setting');
+        return;
+      }
+      toast.success(
+        next
+          ? 'Round-Robin lead assignment enabled'
+          : 'Round-Robin lead assignment disabled',
+      );
+    } catch {
+      setRoundRobinEnabled(!next);
+      toast.error('Could not reach the server');
+    } finally {
+      setSavingRoundRobin(false);
+    }
+  }
+
+  async function handleToggleMemberRoundRobin(member: Member) {
+    const next = !(member.round_robin_eligible ?? true);
+    setMembers((prev) =>
+      prev.map((m) =>
+        m.user_id === member.user_id ? { ...m, round_robin_eligible: next } : m,
+      ),
+    );
+    try {
+      const res = await fetch(`/api/account/members/${member.user_id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ round_robin_eligible: next }),
+      });
+      if (!res.ok) {
+        setMembers((prev) =>
+          prev.map((m) =>
+            m.user_id === member.user_id
+              ? { ...m, round_robin_eligible: !next }
+              : m,
+          ),
+        );
+        const payload = await res.json().catch(() => ({}));
+        toast.error(payload.error || 'Failed to update lead eligibility');
+        return;
+      }
+      toast.success(
+        next
+          ? `${member.full_name || 'Member'} will receive Round-Robin leads`
+          : `${member.full_name || 'Member'} excluded from Round-Robin leads`,
+      );
+    } catch {
+      setMembers((prev) =>
+        prev.map((m) =>
+          m.user_id === member.user_id ? { ...m, round_robin_eligible: !next } : m,
+        ),
+      );
+      toast.error('Could not reach the server');
+    }
+  }
 
   async function handleRoleChange(member: Member, nextRole: AccountRole) {
     if (member.role === nextRole) return;
@@ -340,6 +422,37 @@ export function MembersTab() {
         )}
       </div>
 
+      {/* Round-Robin Lead Distribution */}
+      {canManage && (
+        <Card className="bg-slate-900 border-slate-700 ring-0 ring-transparent">
+          <CardContent className="p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <span className="text-sm font-medium text-white">
+                Round-Robin Auto-Assign
+              </span>
+              <p className="mt-1 text-xs text-slate-400">
+                Automatically assign new incoming WhatsApp leads sequentially from one staff member to the next.
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant={roundRobinEnabled ? 'default' : 'outline'}
+              size="sm"
+              disabled={savingRoundRobin}
+              onClick={handleToggleRoundRobin}
+              className={
+                roundRobinEnabled
+                  ? 'bg-primary text-primary-foreground hover:bg-primary/90 shrink-0'
+                  : 'border-slate-700 text-slate-300 hover:bg-slate-800 shrink-0'
+              }
+            >
+              {savingRoundRobin && <Loader2 className="size-3.5 mr-1.5 animate-spin" />}
+              {roundRobinEnabled ? 'Round-Robin: ON' : 'Round-Robin: OFF'}
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Roster */}
       <Card className="bg-slate-900 border-slate-700 ring-0 ring-transparent">
         <CardContent className="p-0">
@@ -459,6 +572,20 @@ export function MembersTab() {
                       inline. Items align to the start on mobile so the
                       role dropdown lines up under the avatar. */}
                   <div className="flex items-center gap-2 sm:gap-3">
+                    {canManage && roundRobinEnabled && member.role !== 'viewer' && (
+                      <label
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/70 px-2.5 h-9 text-xs text-slate-300 cursor-pointer select-none shrink-0"
+                        title="Include this staff member in Round-Robin lead assignment"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={member.round_robin_eligible ?? true}
+                          onChange={() => void handleToggleMemberRoundRobin(member)}
+                          className="accent-emerald-500 h-3.5 w-3.5"
+                        />
+                        <span className="hidden md:inline">Auto-leads</span>
+                      </label>
+                    )}
                     {/* Permissions button. Admin+ only; not on owner row */}
                     {canManageMembers && !isOwnerRow && (
                       <Button

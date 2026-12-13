@@ -25,6 +25,7 @@ interface ProfileRow {
   avatar_url: string | null;
   account_role: string;
   allowed_features?: string[] | null;
+  round_robin_eligible?: boolean | null;
   created_at: string;
 }
 
@@ -34,7 +35,7 @@ export async function GET() {
 
     const { data, error } = await ctx.supabase
       .from("profiles")
-      .select("user_id, full_name, email, avatar_url, account_role, allowed_features, created_at")
+      .select("user_id, full_name, email, avatar_url, account_role, allowed_features, round_robin_eligible, created_at")
       .eq("account_id", ctx.accountId)
       .order("created_at", { ascending: true });
 
@@ -58,6 +59,7 @@ export async function GET() {
           avatar_url: row.avatar_url,
           role: row.account_role,
           allowed_features: row.allowed_features ?? null,
+          round_robin_eligible: row.round_robin_eligible ?? true,
           joined_at: row.created_at,
         },
       ];

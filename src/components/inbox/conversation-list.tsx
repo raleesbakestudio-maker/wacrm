@@ -3,8 +3,8 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
-import type { Conversation, ConversationStatus, Tag } from "@/types";
-import { Search, ChevronDown, Tag as TagIcon, X, Check } from "lucide-react";
+import type { AccountMember, Conversation, ConversationStatus, Tag } from "@/types";
+import { Search, ChevronDown, Tag as TagIcon, Users, X, Check } from "lucide-react";
 import { formatWhatsAppListTimestamp } from "@/lib/whatsapp/date-format";
 import { Input } from "@/components/ui/input";
 import {
@@ -15,6 +15,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
+import { useAuth } from "@/hooks/use-auth";
 
 interface ConversationListProps {
   activeConversationId: string | null;
@@ -50,11 +51,16 @@ export function ConversationList({
   onConversationsLoaded,
   resyncToken = 0,
 }: ConversationListProps) {
+  const { user, isOwner, isAdmin } = useAuth();
+  const canFilterByStaff = isOwner || isAdmin;
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<ConversationStatus | "all">("all");
   const [allTags, setAllTags] = useState<Tag[]>([]);
   const [selectedTagId, setSelectedTagId] = useState<string>("all");
+  const [members, setMembers] = useState<AccountMember[]>([]);
+  const [selectedAgentId, setSelectedAgentId] = useState<string>("all");
   const [showUnreadOnly, setShowUnreadOnly] = useState(false);
+  const [showMineOnly, setShowMineOnly] = useState(false);
   const [loading, setLoading] = useState(true);
 
   // Keep the latest callback in a ref so the fetch effect below can
@@ -71,8 +77,40 @@ export function ConversationList({
   // subsequent async completion.
   const onConversationsLoadedRef = useRef(onConversationsLoaded);
   useEffect(() => {
+    if (!canFilterByStaff) return;
+    let cancelled = false;
+    fetch("/api/account/members", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { members?: AccountMember[] } | null) => {
+        if (!cancelled && data?.members) {
+          setMembers(data.members);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [canFilterByStaff]);
+
+  useEffect(() => {
     onConversationsLoadedRef.current = onConversationsLoaded;
   });
+
+  useEffect(() => {
+    if (!canFilterByStaff) return;
+    let cancelled = false;
+    fetch("/api/account/members", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { members?: AccountMember[] } | null) => {
+        if (!cancelled && data?.members) {
+          setMembers(data.members);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [canFilterByStaff]);
 
   useEffect(() => {
     const supabase = createClient();
@@ -221,6 +259,16 @@ export function ConversationList({
       result = result.filter((c) => c.unread_count > 0);
     }
 
+    if (showMineOnly && user?.id) {
+      result = result.filter((c) => c.assigned_agent_id === user.id);
+    }
+
+    if (selectedAgentId === "unassigned") {
+      result = result.filter((c) => !c.assigned_agent_id);
+    } else if (selectedAgentId !== "all") {
+      result = result.filter((c) => c.assigned_agent_id === selectedAgentId);
+    }
+
     if (selectedTagId !== "all") {
       result = result.filter((c) => {
         const contactTags = c.contact?.tags ?? [];
@@ -247,7 +295,7 @@ export function ConversationList({
     }
 
     return result;
-  }, [conversations, filter, showUnreadOnly, selectedTagId, search]);
+  }, [conversations, filter, showUnreadOnly, showMineOnly, user?.id, selectedAgentId, selectedTagId, search]);
 
   const handleSearchChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -269,13 +317,25 @@ export function ConversationList({
     return allTags.find((t) => t.id === selectedTagId) ?? null;
   }, [allTags, selectedTagId]);
 
+  const selectedAgent = useMemo(() => {
+    if (selectedAgentId === "all" || selectedAgentId === "unassigned") return null;
+    return members.find((m) => m.user_id === selectedAgentId) ?? null;
+  }, [members, selectedAgentId]);
+
   const hasActiveFilters =
-    filter !== "all" || selectedTagId !== "all" || showUnreadOnly || search.trim() !== "";
+    filter !== "all" ||
+    selectedTagId !== "all" ||
+    selectedAgentId !== "all" ||
+    showUnreadOnly ||
+    showMineOnly ||
+    search.trim() !== "";
 
   const handleResetFilters = useCallback(() => {
     setFilter("all");
     setSelectedTagId("all");
+    setSelectedAgentId("all");
     setShowUnreadOnly(false);
+    setShowMineOnly(false);
     setSearch("");
   }, []);
 
@@ -386,6 +446,68 @@ export function ConversationList({
                 ))}
               </DropdownMenuContent>
             </DropdownMenu>
+
+            {/* Staff Filter Dropdown (Owner / Admin only) */}
+            {canFilterByStaff && members.length > 0 && (
+              <DropdownMenu>
+                <DropdownMenuTrigger className={cn(
+                  "inline-flex items-center justify-center h-7 gap-1 px-2 text-xs rounded-md border border-slate-700/60 bg-slate-800/80 transition-colors",
+                  selectedAgentId !== "all" ? "text-primary border-primary/50 font-medium" : "text-slate-300 hover:text-white hover:bg-slate-700"
+                )}>
+                  <Users className="h-3 w-3 text-primary shrink-0" />
+                  <span className="truncate max-w-[110px]">
+                    {selectedAgentId === "unassigned"
+                      ? "Unassigned"
+                      : selectedAgent
+                      ? selectedAgent.full_name || "Unnamed"
+                      : "All Staff"}
+                  </span>
+                  <ChevronDown className="h-3 w-3 opacity-60 shrink-0" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="start"
+                  className="border-slate-700 bg-slate-800 max-h-64 overflow-y-auto w-52"
+                >
+                  <DropdownMenuItem
+                    onClick={() => setSelectedAgentId("all")}
+                    className={cn(
+                      "text-xs flex items-center justify-between",
+                      selectedAgentId === "all" ? "text-primary font-medium" : "text-slate-300"
+                    )}
+                  >
+                    <span>All Staff</span>
+                    {selectedAgentId === "all" && <Check className="h-3 w-3" />}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => setSelectedAgentId("unassigned")}
+                    className={cn(
+                      "text-xs flex items-center justify-between",
+                      selectedAgentId === "unassigned" ? "text-primary font-medium" : "text-slate-300"
+                    )}
+                  >
+                    <span>Unassigned</span>
+                    {selectedAgentId === "unassigned" && <Check className="h-3 w-3" />}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator className="bg-slate-700" />
+                  {members.map((m) => (
+                    <DropdownMenuItem
+                      key={m.user_id}
+                      onClick={() => setSelectedAgentId(m.user_id)}
+                      className={cn(
+                        "text-xs flex items-center justify-between gap-2",
+                        selectedAgentId === m.user_id ? "text-primary font-medium" : "text-slate-300"
+                      )}
+                    >
+                      <span className="truncate">{m.full_name || m.email || "Unnamed"}</span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <span className="text-[10px] uppercase text-slate-500">{m.role}</span>
+                        {selectedAgentId === m.user_id && <Check className="h-3 w-3" />}
+                      </div>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
           </div>
 
           {hasActiveFilters && (
@@ -407,11 +529,13 @@ export function ConversationList({
             onClick={() => {
               setFilter("all");
               setSelectedTagId("all");
+              setSelectedAgentId("all");
               setShowUnreadOnly(false);
+              setShowMineOnly(false);
             }}
             className={cn(
               "px-2.5 py-1 rounded-full text-xs whitespace-nowrap transition-colors",
-              filter === "all" && selectedTagId === "all" && !showUnreadOnly
+              filter === "all" && selectedTagId === "all" && selectedAgentId === "all" && !showUnreadOnly && !showMineOnly
                 ? "bg-primary text-primary-foreground font-semibold"
                 : "bg-slate-800 text-slate-300 hover:bg-slate-700"
             )}
@@ -429,6 +553,18 @@ export function ConversationList({
             )}
           >
             Unread
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowMineOnly(!showMineOnly)}
+            className={cn(
+              "px-2.5 py-1 rounded-full text-xs whitespace-nowrap transition-colors border",
+              showMineOnly
+                ? "bg-primary/20 text-primary border-primary font-semibold"
+                : "bg-slate-800 text-slate-300 border-slate-700/60 hover:bg-slate-700"
+            )}
+          >
+            Mine
           </button>
           <button
             type="button"

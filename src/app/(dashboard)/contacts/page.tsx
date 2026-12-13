@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { toast } from 'sonner';
-import type { Contact, Tag, ContactTag } from '@/types';
+import type { AccountMember, Contact, Tag, ContactTag } from '@/types';
 import { sanitizePhoneForMeta } from '@/lib/whatsapp/phone-utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -63,6 +63,7 @@ import { cn } from '@/lib/utils';
 
 interface ContactWithTags extends Contact {
   tags?: Tag[];
+  assigned_agent_id?: string | null;
 }
 
 export default function ContactsPage() {
@@ -85,6 +86,7 @@ export default function ContactsPage() {
 
   // Filters & Sorting
   const [selectedTagId, setSelectedTagId] = useState<string>('all');
+  const [selectedAgentId, setSelectedAgentId] = useState<string>('all');
   const [attributeFilter, setAttributeFilter] = useState<
     'all' | 'has_email' | 'has_company' | 'has_tags' | 'untagged'
   >('all');
@@ -105,6 +107,24 @@ export default function ContactsPage() {
 
   // All tags for display
   const [tagsMap, setTagsMap] = useState<Record<string, Tag>>({});
+  const [members, setMembers] = useState<AccountMember[]>([]);
+  const [membersMap, setMembersMap] = useState<Record<string, AccountMember>>({});
+
+  const fetchMembers = useCallback(async () => {
+    try {
+      const res = await fetch('/api/account/members', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = (await res.json()) as { members?: AccountMember[] };
+      if (data?.members) {
+        setMembers(data.members);
+        const map: Record<string, AccountMember> = {};
+        data.members.forEach((m) => (map[m.user_id] = m));
+        setMembersMap(map);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const fetchTags = useCallback(async () => {
     const { data } = await supabase.from('tags').select('*').order('name');
@@ -170,6 +190,35 @@ export default function ContactsPage() {
       query = query.not('company', 'is', null).neq('company', '');
     }
 
+    // Assigned Staff filter
+    if (selectedAgentId === 'unassigned') {
+      const { data: assignedConvs } = await supabase
+        .from('conversations')
+        .select('contact_id')
+        .not('assigned_agent_id', 'is', null);
+      const assignedIds = Array.from(
+        new Set(assignedConvs?.map((r) => r.contact_id).filter(Boolean) ?? []),
+      );
+      if (assignedIds.length > 0 && assignedIds.length <= 500) {
+        query = query.not('id', 'in', `(${assignedIds.join(',')})`);
+      }
+    } else if (selectedAgentId !== 'all') {
+      const { data: agentConvs } = await supabase
+        .from('conversations')
+        .select('contact_id')
+        .eq('assigned_agent_id', selectedAgentId);
+      const agentContactIds = Array.from(
+        new Set(agentConvs?.map((r) => r.contact_id).filter(Boolean) ?? []),
+      );
+      if (agentContactIds.length === 0) {
+        setTotalCount(0);
+        setContacts([]);
+        setLoading(false);
+        return;
+      }
+      query = query.in('id', agentContactIds);
+    }
+
     const { data, count, error } = await query;
 
     if (error) {
@@ -186,12 +235,18 @@ export default function ContactsPage() {
       return;
     }
 
-    // Fetch tags for these contacts
+    // Fetch tags & assigned staff for these contacts
     const contactIds = data.map((c) => c.id);
-    const { data: contactTags } = await supabase
-      .from('contact_tags')
-      .select('contact_id, tag_id')
-      .in('contact_id', contactIds);
+    const [{ data: contactTags }, { data: contactConvs }] = await Promise.all([
+      supabase
+        .from('contact_tags')
+        .select('contact_id, tag_id')
+        .in('contact_id', contactIds),
+      supabase
+        .from('conversations')
+        .select('contact_id, assigned_agent_id')
+        .in('contact_id', contactIds),
+    ]);
 
     const tagsByContact: Record<string, string[]> = {};
     contactTags?.forEach((ct) => {
@@ -199,11 +254,19 @@ export default function ContactsPage() {
       tagsByContact[ct.contact_id].push(ct.tag_id);
     });
 
+    const agentByContact: Record<string, string | null> = {};
+    contactConvs?.forEach((conv) => {
+      if (conv.assigned_agent_id) {
+        agentByContact[conv.contact_id] = conv.assigned_agent_id;
+      }
+    });
+
     const enriched: ContactWithTags[] = data.map((c) => ({
       ...c,
       tags: (tagsByContact[c.id] ?? [])
         .map((tid) => tagsMap[tid])
         .filter(Boolean),
+      assigned_agent_id: agentByContact[c.id] ?? null,
     }));
 
     // Deduplicate contacts by normalized phone so contacts with multiple tags or duplicate entries are never shown twice
@@ -231,11 +294,12 @@ export default function ContactsPage() {
 
     setContacts(deduped);
     setLoading(false);
-  }, [supabase, page, pageSize, search, selectedTagId, attributeFilter, sortOption, tagsMap]);
+  }, [supabase, page, pageSize, search, selectedTagId, selectedAgentId, attributeFilter, sortOption, tagsMap]);
 
   useEffect(() => {
     fetchTags();
-  }, [fetchTags]);
+    void fetchMembers();
+  }, [fetchTags, fetchMembers]);
 
   useEffect(() => {
     fetchContacts();
@@ -447,12 +511,14 @@ export default function ContactsPage() {
   const hasActiveFilters =
     search.trim() !== '' ||
     selectedTagId !== 'all' ||
+    selectedAgentId !== 'all' ||
     attributeFilter !== 'all' ||
     sortOption !== 'newest';
 
   const resetFilters = () => {
     setSearch('');
     setSelectedTagId('all');
+    setSelectedAgentId('all');
     setAttributeFilter('all');
     setSortOption('newest');
     setPage(0);
@@ -702,6 +768,67 @@ export default function ContactsPage() {
             </DropdownMenuContent>
           </DropdownMenu>
 
+          {/* Staff Filter Dropdown */}
+          {members.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-colors h-9 shadow-xs',
+                  selectedAgentId !== 'all'
+                    ? 'border-emerald-500/50 bg-emerald-50 dark:bg-primary/10 text-emerald-700 dark:text-primary font-semibold'
+                    : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                )}
+              >
+                <Users className="size-3.5" />
+                <span className="truncate max-w-[120px]">
+                  {selectedAgentId === 'all'
+                    ? 'All Staff'
+                    : selectedAgentId === 'unassigned'
+                    ? 'Unassigned'
+                    : membersMap[selectedAgentId]?.full_name ||
+                      membersMap[selectedAgentId]?.email ||
+                      'Staff'}
+                </span>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 max-h-60 overflow-y-auto w-52 shadow-lg">
+                <DropdownMenuItem
+                  onClick={() => {
+                    setSelectedAgentId('all');
+                    setPage(0);
+                  }}
+                  className={cn('text-xs', selectedAgentId === 'all' && 'text-emerald-600 dark:text-primary font-semibold')}
+                >
+                  All Staff
+                  {selectedAgentId === 'all' && <Check className="ml-auto size-3" />}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => {
+                    setSelectedAgentId('unassigned');
+                    setPage(0);
+                  }}
+                  className={cn('text-xs', selectedAgentId === 'unassigned' && 'text-emerald-600 dark:text-primary font-semibold')}
+                >
+                  Unassigned
+                  {selectedAgentId === 'unassigned' && <Check className="ml-auto size-3" />}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator className="bg-slate-100 dark:bg-slate-800" />
+                {members.map((m) => (
+                  <DropdownMenuItem
+                    key={m.user_id}
+                    onClick={() => {
+                      setSelectedAgentId(m.user_id);
+                      setPage(0);
+                    }}
+                    className={cn('text-xs flex items-center justify-between gap-2', selectedAgentId === m.user_id && 'text-emerald-600 dark:text-primary font-semibold')}
+                  >
+                    <span className="truncate">{m.full_name || m.email || 'Unnamed'}</span>
+                    {selectedAgentId === m.user_id && <Check className="ml-auto size-3 shrink-0" />}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+
           {/* Sort Dropdown */}
           <DropdownMenu>
             <DropdownMenuTrigger className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 h-9 shadow-xs">
@@ -771,6 +898,7 @@ export default function ContactsPage() {
               <TableHead className="text-slate-500 dark:text-slate-400 font-semibold text-[11px] uppercase tracking-wider py-3.5">Email</TableHead>
               <TableHead className="text-slate-500 dark:text-slate-400 font-semibold text-[11px] uppercase tracking-wider py-3.5 hidden lg:table-cell">Company</TableHead>
               <TableHead className="text-slate-500 dark:text-slate-400 font-semibold text-[11px] uppercase tracking-wider py-3.5">Tags</TableHead>
+              <TableHead className="text-slate-500 dark:text-slate-400 font-semibold text-[11px] uppercase tracking-wider py-3.5">Assigned Staff</TableHead>
               <TableHead className="text-slate-500 dark:text-slate-400 font-semibold text-[11px] uppercase tracking-wider py-3.5 hidden lg:table-cell">Created</TableHead>
               <TableHead className="text-slate-500 dark:text-slate-400 font-semibold text-[11px] uppercase tracking-wider py-3.5 w-12" />
             </TableRow>
@@ -778,7 +906,7 @@ export default function ContactsPage() {
           <TableBody>
             {loading ? (
               <TableRow className="border-slate-100 dark:border-slate-800">
-                <TableCell colSpan={7} className="text-center py-14">
+                <TableCell colSpan={8} className="text-center py-14">
                   <div className="flex flex-col items-center gap-2.5">
                     <Loader2 className="size-6 animate-spin text-emerald-600 dark:text-primary" />
                     <p className="text-sm text-slate-500 font-medium">Loading contacts...</p>
@@ -787,7 +915,7 @@ export default function ContactsPage() {
               </TableRow>
             ) : contacts.length === 0 ? (
               <TableRow className="border-slate-100 dark:border-slate-800">
-                <TableCell colSpan={7} className="text-center py-14">
+                <TableCell colSpan={8} className="text-center py-14">
                   <div className="flex flex-col items-center gap-2">
                     <Users className="size-8 text-slate-400 dark:text-slate-600 mb-1" />
                     <p className="text-sm font-medium text-slate-600 dark:text-slate-400">
@@ -868,6 +996,17 @@ export default function ContactsPage() {
                         </span>
                       )}
                     </div>
+                  </TableCell>
+                  <TableCell className="text-xs">
+                    {contact.assigned_agent_id ? (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50 dark:bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                        {membersMap[contact.assigned_agent_id]?.full_name ||
+                          membersMap[contact.assigned_agent_id]?.email ||
+                          'Assigned'}
+                      </span>
+                    ) : (
+                      <span className="text-slate-300 dark:text-slate-600">-</span>
+                    )}
                   </TableCell>
                   <TableCell className="text-slate-500 dark:text-slate-500 text-xs hidden lg:table-cell font-medium">
                     {new Date(contact.created_at).toLocaleDateString('en-US', {
@@ -1022,6 +1161,19 @@ export default function ContactsPage() {
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>
+
+              {/* Assigned Staff (Mobile) */}
+              {contact.assigned_agent_id && (
+                <div className="flex items-center gap-1.5 text-[11px] text-emerald-700 dark:text-emerald-300 font-medium">
+                  <Users className="size-3 shrink-0" />
+                  <span>
+                    Staff:{' '}
+                    {membersMap[contact.assigned_agent_id]?.full_name ||
+                      membersMap[contact.assigned_agent_id]?.email ||
+                      'Assigned'}
+                  </span>
+                </div>
+              )}
 
               {/* Tags Row */}
               {contact.tags && contact.tags.length > 0 && (

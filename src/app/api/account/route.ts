@@ -22,8 +22,17 @@ import {
 export async function GET() {
   try {
     const ctx = await getCurrentAccount();
+    const { data: accMeta } = await ctx.supabase
+      .from("accounts")
+      .select("round_robin_enabled")
+      .eq("id", ctx.accountId)
+      .maybeSingle();
+
     return NextResponse.json({
-      account: ctx.account,
+      account: {
+        ...ctx.account,
+        round_robin_enabled: accMeta?.round_robin_enabled ?? false,
+      },
       role: ctx.role,
     });
   } catch (err) {
@@ -38,27 +47,47 @@ export async function PATCH(request: Request) {
     const ctx = await requireRole("admin");
 
     const body = (await request.json().catch(() => null)) as
-      | { name?: unknown }
+      | { name?: unknown; round_robin_enabled?: unknown }
       | null;
-    const rawName = body?.name;
 
-    if (typeof rawName !== "string") {
-      return NextResponse.json(
-        { error: "'name' must be a string" },
-        { status: 400 },
-      );
+    const updates: Record<string, unknown> = {};
+
+    if (body?.name !== undefined) {
+      if (typeof body.name !== "string") {
+        return NextResponse.json(
+          { error: "'name' must be a string" },
+          { status: 400 },
+        );
+      }
+      const name = body.name.trim();
+      if (name.length === 0) {
+        return NextResponse.json(
+          { error: "Account name cannot be empty" },
+          { status: 400 },
+        );
+      }
+      if (name.length > MAX_NAME_LEN) {
+        return NextResponse.json(
+          { error: `Account name must be ${MAX_NAME_LEN} characters or fewer` },
+          { status: 400 },
+        );
+      }
+      updates.name = name;
     }
 
-    const name = rawName.trim();
-    if (name.length === 0) {
-      return NextResponse.json(
-        { error: "Account name cannot be empty" },
-        { status: 400 },
-      );
+    if (body?.round_robin_enabled !== undefined) {
+      if (typeof body.round_robin_enabled !== "boolean") {
+        return NextResponse.json(
+          { error: "'round_robin_enabled' must be a boolean" },
+          { status: 400 },
+        );
+      }
+      updates.round_robin_enabled = body.round_robin_enabled;
     }
-    if (name.length > MAX_NAME_LEN) {
+
+    if (Object.keys(updates).length === 0) {
       return NextResponse.json(
-        { error: `Account name must be ${MAX_NAME_LEN} characters or fewer` },
+        { error: "No valid fields to update" },
         { status: 400 },
       );
     }
@@ -68,9 +97,9 @@ export async function PATCH(request: Request) {
     // guaranteed the caller is admin+.
     const { data, error } = await ctx.supabase
       .from("accounts")
-      .update({ name })
+      .update(updates)
       .eq("id", ctx.accountId)
-      .select("id, name")
+      .select("id, name, round_robin_enabled")
       .single();
 
     if (error) {
