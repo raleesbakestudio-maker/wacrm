@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useState } from 'react'
+import dynamic from 'next/dynamic'
 import { createClient } from '@/lib/supabase/client'
 import {
   MessageSquare,
@@ -24,10 +25,17 @@ import type {
 import { MetricCard } from '@/components/dashboard/metric-card'
 import { SkeletonCard } from '@/components/dashboard/skeleton'
 import { QuickActions } from '@/components/dashboard/quick-actions'
-import { ConversationsChart } from '@/components/dashboard/conversations-chart'
-import { ResponseTimeChart } from '@/components/dashboard/response-time-chart'
 import { ActivityFeed } from '@/components/dashboard/activity-feed'
 import { MetaBillingCard } from '@/components/dashboard/meta-billing-card'
+
+const ConversationsChart = dynamic(
+  () => import('@/components/dashboard/conversations-chart').then((m) => m.ConversationsChart),
+  { ssr: false, loading: () => <SkeletonCard className="h-[320px]" /> },
+)
+const ResponseTimeChart = dynamic(
+  () => import('@/components/dashboard/response-time-chart').then((m) => m.ResponseTimeChart),
+  { ssr: false, loading: () => <SkeletonCard className="h-[320px]" /> },
+)
 
 type RangeDays = 7 | 30 | 90
 

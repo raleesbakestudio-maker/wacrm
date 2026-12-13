@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
+import { getCachedAccountMembers } from "@/lib/auth/members-cache";
 
 interface ConversationListProps {
   activeConversationId: string | null;
@@ -79,14 +80,9 @@ export function ConversationList({
   useEffect(() => {
     if (!canFilterByStaff) return;
     let cancelled = false;
-    fetch("/api/account/members", { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { members?: AccountMember[] } | null) => {
-        if (!cancelled && data?.members) {
-          setMembers(data.members);
-        }
-      })
-      .catch(() => {});
+    void getCachedAccountMembers().then((list) => {
+      if (!cancelled) setMembers(list);
+    });
     return () => {
       cancelled = true;
     };
@@ -99,14 +95,9 @@ export function ConversationList({
   useEffect(() => {
     if (!canFilterByStaff) return;
     let cancelled = false;
-    fetch("/api/account/members", { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { members?: AccountMember[] } | null) => {
-        if (!cancelled && data?.members) {
-          setMembers(data.members);
-        }
-      })
-      .catch(() => {});
+    void getCachedAccountMembers().then((list) => {
+      if (!cancelled) setMembers(list);
+    });
     return () => {
       cancelled = true;
     };

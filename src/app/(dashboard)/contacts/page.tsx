@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { toast } from 'sonner';
@@ -52,14 +53,28 @@ import {
   Phone,
   Check,
 } from 'lucide-react';
-import { ContactForm } from '@/components/contacts/contact-form';
-import { ContactDetailView } from '@/components/contacts/contact-detail-view';
-import { ImportModal } from '@/components/contacts/import-modal';
-import { TagManager } from '@/components/settings/tag-manager';
+import { getCachedAccountMembers } from '@/lib/auth/members-cache';
 import { useCan } from '@/hooks/use-can';
 import { GatedButton } from '@/components/ui/gated-button';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
+
+const ContactForm = dynamic(
+  () => import('@/components/contacts/contact-form').then((m) => m.ContactForm),
+  { ssr: false },
+);
+const ContactDetailView = dynamic(
+  () => import('@/components/contacts/contact-detail-view').then((m) => m.ContactDetailView),
+  { ssr: false },
+);
+const ImportModal = dynamic(
+  () => import('@/components/contacts/import-modal').then((m) => m.ImportModal),
+  { ssr: false },
+);
+const TagManager = dynamic(
+  () => import('@/components/settings/tag-manager').then((m) => m.TagManager),
+  { ssr: false },
+);
 
 interface ContactWithTags extends Contact {
   tags?: Tag[];
@@ -111,19 +126,11 @@ export default function ContactsPage() {
   const [membersMap, setMembersMap] = useState<Record<string, AccountMember>>({});
 
   const fetchMembers = useCallback(async () => {
-    try {
-      const res = await fetch('/api/account/members', { cache: 'no-store' });
-      if (!res.ok) return;
-      const data = (await res.json()) as { members?: AccountMember[] };
-      if (data?.members) {
-        setMembers(data.members);
-        const map: Record<string, AccountMember> = {};
-        data.members.forEach((m) => (map[m.user_id] = m));
-        setMembersMap(map);
-      }
-    } catch {
-      // ignore
-    }
+    const list = await getCachedAccountMembers();
+    setMembers(list);
+    const map: Record<string, AccountMember> = {};
+    list.forEach((m) => (map[m.user_id] = m));
+    setMembersMap(map);
   }, []);
 
   const fetchTags = useCallback(async () => {
