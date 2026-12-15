@@ -1,7 +1,17 @@
 import { supabaseAdmin } from "@/lib/automations/admin-client";
 import { decrypt } from "@/lib/whatsapp/encryption";
-import { sendTextMessage } from "@/lib/whatsapp/meta-api";
-import { generateGeminiReply, type ChatTurn } from "@/lib/ai/gemini";
+import {
+  downloadMedia,
+  getMediaUrl,
+  sendTextMessage,
+} from "@/lib/whatsapp/meta-api";
+import {
+  generateGeminiReply,
+  type ChatTurn,
+  type InlineAudioInput,
+} from "@/lib/ai/gemini";
+
+const MAX_AUDIO_BYTES = 1_000_000; // ~1 MB (~45-60s voice note) to keep token cost low
 
 export interface AiFallbackInput {
   accountId: string;
@@ -10,6 +20,8 @@ export interface AiFallbackInput {
   toPhone: string;
   conversationId: string;
   aiPausedUntil?: string | null;
+  inboundAudioId?: string | null;
+  inboundAudioMime?: string | null;
 }
 
 /**
@@ -58,7 +70,35 @@ export async function maybeSendAiFallbackReply(
       text: m.content_text,
     }));
 
-  if (history.length === 0) return false;
+  let inlineAudio: InlineAudioInput | undefined;
+  if (input.inboundAudioId) {
+    try {
+      const mediaMeta = await getMediaUrl({
+        mediaId: input.inboundAudioId,
+        accessToken: input.accessToken,
+      });
+      if (mediaMeta?.url) {
+        const { buffer, contentType } = await downloadMedia({
+          downloadUrl: mediaMeta.url,
+          accessToken: input.accessToken,
+        });
+        if (buffer.length > 0 && buffer.length <= MAX_AUDIO_BYTES) {
+          inlineAudio = {
+            mimeType:
+              input.inboundAudioMime ||
+              mediaMeta.mimeType ||
+              contentType ||
+              "audio/ogg",
+            base64Data: buffer.toString("base64"),
+          };
+        }
+      }
+    } catch (audioErr) {
+      console.warn("[ai-fallback] failed to fetch inbound audio:", audioErr);
+    }
+  }
+
+  if (history.length === 0 && !inlineAudio) return false;
 
   const reply = await generateGeminiReply({
     apiKey,
@@ -66,6 +106,7 @@ export async function maybeSendAiFallbackReply(
     systemPrompt: aiRow.system_prompt || "",
     history,
     maxOutputTokens: aiRow.max_output_tokens ?? 200,
+    inlineAudio,
   });
 
   if (!reply) return false;

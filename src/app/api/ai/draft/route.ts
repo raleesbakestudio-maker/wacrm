@@ -2,7 +2,14 @@ import { NextResponse } from "next/server";
 import { getCurrentAccount, toErrorResponse } from "@/lib/auth/account";
 import { supabaseAdmin } from "@/lib/automations/admin-client";
 import { decrypt } from "@/lib/whatsapp/encryption";
-import { generateGeminiReply, type ChatTurn } from "@/lib/ai/gemini";
+import { downloadMedia, getMediaUrl } from "@/lib/whatsapp/meta-api";
+import {
+  generateGeminiReply,
+  type ChatTurn,
+  type InlineAudioInput,
+} from "@/lib/ai/gemini";
+
+const MAX_AUDIO_BYTES = 1_000_000;
 
 export async function POST(request: Request) {
   try {
@@ -51,26 +58,66 @@ export async function POST(request: Request) {
 
     const apiKey = decrypt(aiRow.gemini_api_key);
 
-    // Load only the last 5 text messages to keep tokens minimal
+    // Load only the last 5 messages to keep tokens minimal
     const { data: recentMsgs } = await admin
       .from("messages")
-      .select("sender_type, content_text")
+      .select("sender_type, content_type, content_text, media_url")
       .eq("conversation_id", conversationId)
-      .not("content_text", "is", null)
       .order("created_at", { ascending: false })
       .limit(5);
 
-    const history: ChatTurn[] = (recentMsgs ?? [])
-      .reverse()
+    const chronological = (recentMsgs ?? []).slice().reverse();
+    const history: ChatTurn[] = chronological
       .filter((m: { content_text: string | null }) => Boolean(m.content_text?.trim()))
       .map((m: { sender_type: string; content_text: string }) => ({
         role: m.sender_type === "customer" ? "user" : "model",
         text: m.content_text,
       }));
 
-    if (history.length === 0) {
+    // If the latest message is a customer voice note, attach it for Gemini
+    let inlineAudio: InlineAudioInput | undefined;
+    const latestMsg = chronological[chronological.length - 1] as
+      | { sender_type: string; content_type: string; media_url: string | null }
+      | undefined;
+    if (
+      latestMsg?.sender_type === "customer" &&
+      latestMsg.content_type === "audio" &&
+      latestMsg.media_url?.startsWith("/api/whatsapp/media/")
+    ) {
+      try {
+        const mediaId = latestMsg.media_url.replace("/api/whatsapp/media/", "").split("?")[0];
+        const { data: waCfg } = await admin
+          .from("whatsapp_config")
+          .select("access_token")
+          .eq("account_id", ctx.accountId)
+          .maybeSingle();
+        if (mediaId && waCfg?.access_token) {
+          const waToken = decrypt(waCfg.access_token);
+          const mediaMeta = await getMediaUrl({
+            mediaId,
+            accessToken: waToken,
+          });
+          if (mediaMeta?.url) {
+            const { buffer, contentType } = await downloadMedia({
+              downloadUrl: mediaMeta.url,
+              accessToken: waToken,
+            });
+            if (buffer.length > 0 && buffer.length <= MAX_AUDIO_BYTES) {
+              inlineAudio = {
+                mimeType: mediaMeta.mimeType || contentType || "audio/ogg",
+                base64Data: buffer.toString("base64"),
+              };
+            }
+          }
+        }
+      } catch (audioErr) {
+        console.warn("[POST /api/ai/draft] audio fetch failed:", audioErr);
+      }
+    }
+
+    if (history.length === 0 && !inlineAudio) {
       return NextResponse.json(
-        { error: "No recent text messages to draft from" },
+        { error: "No recent text or voice messages to draft from" },
         { status: 400 },
       );
     }
@@ -83,6 +130,7 @@ export async function POST(request: Request) {
         systemPrompt: aiRow.system_prompt || "",
         history,
         maxOutputTokens: aiRow.max_output_tokens ?? 200,
+        inlineAudio,
       });
     } catch (aiErr) {
       const msg = aiErr instanceof Error ? aiErr.message : "Gemini request failed";

@@ -3,12 +3,18 @@ export interface ChatTurn {
   text: string;
 }
 
+export interface InlineAudioInput {
+  mimeType: string;
+  base64Data: string;
+}
+
 export interface GenerateGeminiReplyParams {
   apiKey: string;
   model?: string;
   systemPrompt?: string;
   history: ChatTurn[];
   maxOutputTokens?: number;
+  inlineAudio?: InlineAudioInput;
 }
 
 export const GEMINI_MODELS = [
@@ -30,8 +36,9 @@ export async function generateGeminiReply({
   systemPrompt = "",
   history,
   maxOutputTokens = 200,
+  inlineAudio,
 }: GenerateGeminiReplyParams): Promise<string | null> {
-  if (!apiKey.trim() || history.length === 0) return null;
+  if (!apiKey.trim() || (history.length === 0 && !inlineAudio)) return null;
 
   const combinedSystem = systemPrompt.trim()
     ? `${DEFAULT_SYSTEM_GUARD}\n\nBusiness Knowledge:\n${systemPrompt.trim()}`
@@ -59,14 +66,33 @@ export async function generateGeminiReply({
   if (normalized.length === 0 || normalized[normalized.length - 1].role === "model") {
     normalized.push({
       role: "user",
-      text: "Draft a brief, friendly follow-up message for this customer based on the conversation.",
+      text: inlineAudio
+        ? "Listen to this customer voice message and reply helpfully."
+        : "Draft a brief, friendly follow-up message for this customer based on the conversation.",
     });
   }
 
-  const contents = normalized.map((turn) => ({
-    role: turn.role,
-    parts: [{ text: turn.text }],
-  }));
+  const contents = normalized.map((turn, idx) => {
+    const isLast = idx === normalized.length - 1;
+    const parts: Array<
+      | { text: string }
+      | { inlineData: { mimeType: string; data: string } }
+    > = [{ text: turn.text }];
+
+    if (isLast && inlineAudio) {
+      parts.push({
+        inlineData: {
+          mimeType: inlineAudio.mimeType.split(";")[0].trim() || "audio/ogg",
+          data: inlineAudio.base64Data,
+        },
+      });
+    }
+
+    return {
+      role: turn.role,
+      parts,
+    };
+  });
 
   const safeTokens = Math.max(80, Math.min(500, Math.round(maxOutputTokens)));
   // Gemini 2.5/3.x Flash models count internal reasoning/thinking tokens
