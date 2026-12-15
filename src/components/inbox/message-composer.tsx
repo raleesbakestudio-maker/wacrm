@@ -18,6 +18,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { toast } from "sonner";
+import { convertAudioBlobToMp3 } from "@/lib/whatsapp/audio-to-mp3";
 import { Button } from "@/components/ui/button";
 import { GatedButton } from "@/components/ui/gated-button";
 import {
@@ -344,13 +345,16 @@ export function MessageComposer({
 
       setUploadingVoice(true);
       try {
+        const uploadBlob = await convertAudioBlobToMp3(blob);
         const formData = new FormData();
-        const ext = blob.type.includes("mp4")
-          ? "m4a"
-          : blob.type.includes("webm")
-            ? "webm"
-            : "ogg";
-        formData.append("file", blob, `voice-note-${Date.now()}.${ext}`);
+        const ext = uploadBlob.type.includes("mpeg") || uploadBlob.type.includes("mp3")
+          ? "mp3"
+          : uploadBlob.type.includes("mp4")
+            ? "m4a"
+            : uploadBlob.type.includes("webm")
+              ? "webm"
+              : "ogg";
+        formData.append("file", uploadBlob, `voice-note-${Date.now()}.${ext}`);
 
         const res = await fetch("/api/whatsapp/voice/upload", {
           method: "POST",
