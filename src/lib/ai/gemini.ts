@@ -37,12 +37,42 @@ export async function generateGeminiReply({
     ? `${DEFAULT_SYSTEM_GUARD}\n\nBusiness Knowledge:\n${systemPrompt.trim()}`
     : DEFAULT_SYSTEM_GUARD;
 
-  const contents = history.map((turn) => ({
+  // Merge consecutive turns of the same role and ensure the request
+  // starts and ends with a `user` turn (Gemini rejects requests ending
+  // with a `model` turn, e.g. when drafting a follow-up after a bot reply).
+  const normalized: ChatTurn[] = [];
+  for (const turn of history) {
+    const cleanText = turn.text.slice(0, 800).trim();
+    if (!cleanText) continue;
+    const prev = normalized[normalized.length - 1];
+    if (prev && prev.role === turn.role) {
+      prev.text = `${prev.text}\n${cleanText}`;
+    } else {
+      normalized.push({ role: turn.role, text: cleanText });
+    }
+  }
+
+  while (normalized.length > 0 && normalized[0].role === "model") {
+    normalized.shift();
+  }
+
+  if (normalized.length === 0 || normalized[normalized.length - 1].role === "model") {
+    normalized.push({
+      role: "user",
+      text: "Draft a brief, friendly follow-up message for this customer based on the conversation.",
+    });
+  }
+
+  const contents = normalized.map((turn) => ({
     role: turn.role,
-    parts: [{ text: turn.text.slice(0, 800) }],
+    parts: [{ text: turn.text }],
   }));
 
   const safeTokens = Math.max(80, Math.min(500, Math.round(maxOutputTokens)));
+  // Gemini 2.5/3.x Flash models count internal reasoning/thinking tokens
+  // toward maxOutputTokens. Give enough headroom so the visible 1-3 sentence
+  // reply is never truncated mid-word.
+  const apiMaxTokens = Math.max(700, safeTokens * 3);
 
   const callModel = async (targetModel: string) =>
     fetch(
@@ -57,7 +87,7 @@ export async function generateGeminiReply({
           contents,
           generationConfig: {
             temperature: 0.35,
-            maxOutputTokens: safeTokens,
+            maxOutputTokens: apiMaxTokens,
           },
         }),
       },
@@ -82,12 +112,13 @@ export async function generateGeminiReply({
 
   const data = (await res.json()) as {
     candidates?: Array<{
-      content?: { parts?: Array<{ text?: string }> };
+      content?: { parts?: Array<{ text?: string; thought?: boolean }> };
     }>;
   };
 
   const reply = data.candidates?.[0]?.content?.parts
-    ?.map((p) => p.text ?? "")
+    ?.filter((p) => !p.thought)
+    .map((p) => p.text ?? "")
     .join("")
     .trim();
 
