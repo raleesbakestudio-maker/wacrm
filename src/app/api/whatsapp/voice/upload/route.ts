@@ -20,19 +20,25 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'No audio file provided' }, { status: 400 });
     }
 
-    // Determine extension based on MIME type
+    // Determine extension and clean MIME type (strip `;codecs=...`)
     let ext = 'ogg';
+    let cleanContentType = 'audio/ogg';
     const mime = file.type || '';
     if (mime.includes('mp4') || mime.includes('m4a')) {
       ext = 'm4a';
+      cleanContentType = 'audio/mp4';
     } else if (mime.includes('webm')) {
       ext = 'webm';
+      cleanContentType = 'audio/webm';
     } else if (mime.includes('mpeg') || mime.includes('mp3')) {
       ext = 'mp3';
+      cleanContentType = 'audio/mpeg';
     } else if (mime.includes('wav')) {
       ext = 'wav';
+      cleanContentType = 'audio/wav';
     } else if (mime.includes('aac')) {
       ext = 'aac';
+      cleanContentType = 'audio/aac';
     }
 
     const filename = `voice-note-${Date.now()}.${ext}`;
@@ -45,7 +51,7 @@ export async function POST(request: Request) {
     const { data: uploadData, error: uploadErr } = await admin.storage
       .from('flow-media')
       .upload(storagePath, buffer, {
-        contentType: mime || 'audio/ogg',
+        contentType: cleanContentType,
         upsert: true,
       });
 
@@ -64,7 +70,7 @@ export async function POST(request: Request) {
     return NextResponse.json({
       url: publicUrl,
       filename,
-      contentType: mime || 'audio/ogg',
+      contentType: cleanContentType,
     });
   } catch (err) {
     console.error('Voice upload error:', err);

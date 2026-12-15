@@ -244,12 +244,17 @@ export function MessageComposer({
 
       let mimeType = "";
       if (typeof MediaRecorder !== "undefined") {
-        if (MediaRecorder.isTypeSupported("audio/mp4")) {
+        // Prefer AAC-in-MP4 or Ogg-Opus (both accepted by Meta WhatsApp Cloud API);
+        // avoid generic "audio/mp4" first because newer Chrome defaults it to
+        // "audio/mp4;codecs=opus", which Meta rejects.
+        if (MediaRecorder.isTypeSupported("audio/mp4;codecs=mp4a.40.2")) {
+          mimeType = "audio/mp4;codecs=mp4a.40.2";
+        } else if (MediaRecorder.isTypeSupported("audio/ogg;codecs=opus")) {
+          mimeType = "audio/ogg;codecs=opus";
+        } else if (MediaRecorder.isTypeSupported("audio/mp4")) {
           mimeType = "audio/mp4";
         } else if (MediaRecorder.isTypeSupported("audio/webm;codecs=opus")) {
           mimeType = "audio/webm;codecs=opus";
-        } else if (MediaRecorder.isTypeSupported("audio/ogg;codecs=opus")) {
-          mimeType = "audio/ogg;codecs=opus";
         }
       }
 
