@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireRole, toErrorResponse } from "@/lib/auth/account";
+import { supabaseAdmin } from "@/lib/automations/admin-client";
 import { encrypt, decrypt } from "@/lib/whatsapp/encryption";
 import { GEMINI_MODELS, maskSecret } from "@/lib/ai/gemini";
 
@@ -9,7 +10,8 @@ export async function GET() {
   try {
     const ctx = await requireRole("admin");
 
-    const { data, error } = await ctx.supabase
+    const admin = supabaseAdmin();
+    const { data, error } = await admin
       .from("ai_settings")
       .select(
         "enabled, gemini_api_key, model, system_prompt, max_output_tokens, auto_pause_on_agent_reply, updated_at",
@@ -127,7 +129,8 @@ export async function PATCH(request: Request) {
       updates.auto_pause_on_agent_reply = body.auto_pause_on_agent_reply;
     }
 
-    const { data, error } = await ctx.supabase
+    const admin = supabaseAdmin();
+    const { data, error } = await admin
       .from("ai_settings")
       .upsert(updates, { onConflict: "account_id" })
       .select(

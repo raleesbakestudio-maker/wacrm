@@ -52,6 +52,28 @@ export function AiSettingsTab() {
     };
   }, []);
 
+  async function handleToggleEnabled() {
+    const next = !state.enabled;
+    setState((prev) => ({ ...prev, enabled: next }));
+    try {
+      const res = await fetch('/api/settings/ai', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: next }),
+      });
+      if (!res.ok) {
+        setState((prev) => ({ ...prev, enabled: !next }));
+        const data = await res.json().catch(() => ({}));
+        toast.error(data.error || 'Failed to toggle Auto-Reply');
+        return;
+      }
+      toast.success(next ? 'AI Auto-Reply enabled' : 'AI Auto-Reply disabled');
+    } catch {
+      setState((prev) => ({ ...prev, enabled: !next }));
+      toast.error('Could not reach the server');
+    }
+  }
+
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
@@ -115,7 +137,7 @@ export function AiSettingsTab() {
             type="button"
             variant={state.enabled ? 'default' : 'outline'}
             size="sm"
-            onClick={() => setState((prev) => ({ ...prev, enabled: !prev.enabled }))}
+            onClick={() => void handleToggleEnabled()}
             className={
               state.enabled
                 ? 'bg-emerald-600 hover:bg-emerald-500 text-white shrink-0'
