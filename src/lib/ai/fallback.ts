@@ -62,7 +62,7 @@ export async function maybeSendAiFallbackReply(
 
   const reply = await generateGeminiReply({
     apiKey,
-    model: aiRow.model || "gemini-2.5-flash-lite",
+    model: aiRow.model || "gemini-3.8-flash",
     systemPrompt: aiRow.system_prompt || "",
     history,
     maxOutputTokens: aiRow.max_output_tokens ?? 200,

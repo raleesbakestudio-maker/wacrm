@@ -28,7 +28,7 @@ export function AiSettingsTab() {
     enabled: false,
     has_api_key: false,
     api_key_masked: null,
-    model: 'gemini-2.5-flash-lite',
+    model: 'gemini-3.8-flash',
     system_prompt: '',
     max_output_tokens: 200,
     auto_pause_on_agent_reply: true,

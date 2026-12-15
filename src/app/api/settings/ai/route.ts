@@ -41,7 +41,7 @@ export async function GET() {
         enabled: data?.enabled ?? false,
         has_api_key: Boolean(data?.gemini_api_key),
         api_key_masked: maskedKey,
-        model: data?.model ?? "gemini-2.5-flash-lite",
+        model: data?.model ?? "gemini-3.8-flash",
         system_prompt: data?.system_prompt ?? "",
         max_output_tokens: data?.max_output_tokens ?? 200,
         auto_pause_on_agent_reply: data?.auto_pause_on_agent_reply ?? true,

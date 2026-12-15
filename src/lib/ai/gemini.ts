@@ -12,9 +12,9 @@ export interface GenerateGeminiReplyParams {
 }
 
 export const GEMINI_MODELS = [
-  { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite (Lowest Tokens / Fastest)" },
-  { id: "gemini-2.0-flash", label: "Gemini 2.0 Flash (Balanced)" },
-  { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (Higher Reasoning)" },
+  { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (Latest & Recommended)" },
+  { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite (Lightweight)" },
+  { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash" },
 ] as const;
 
 const DEFAULT_SYSTEM_GUARD = [
@@ -26,7 +26,7 @@ const DEFAULT_SYSTEM_GUARD = [
 
 export async function generateGeminiReply({
   apiKey,
-  model = "gemini-2.5-flash-lite",
+  model = "gemini-3.8-flash",
   systemPrompt = "",
   history,
   maxOutputTokens = 200,
@@ -64,8 +64,8 @@ export async function generateGeminiReply({
     );
 
   let res = await callModel(model);
-  if (res.status === 404 && model !== "gemini-2.0-flash") {
-    res = await callModel("gemini-2.0-flash");
+  if (res.status === 404 && model !== "gemini-3.8-flash") {
+    res = await callModel("gemini-3.8-flash");
   }
 
   if (!res.ok) {
