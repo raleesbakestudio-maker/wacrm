@@ -44,27 +44,40 @@ export async function generateGeminiReply({
 
   const safeTokens = Math.max(80, Math.min(500, Math.round(maxOutputTokens)));
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey.trim())}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: combinedSystem }],
-        },
-        contents,
-        generationConfig: {
-          temperature: 0.35,
-          maxOutputTokens: safeTokens,
-        },
-      }),
-    },
-  );
+  const callModel = async (targetModel: string) =>
+    fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(apiKey.trim())}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{ text: combinedSystem }],
+          },
+          contents,
+          generationConfig: {
+            temperature: 0.35,
+            maxOutputTokens: safeTokens,
+          },
+        }),
+      },
+    );
+
+  let res = await callModel(model);
+  if (res.status === 404 && model !== "gemini-2.0-flash") {
+    res = await callModel("gemini-2.0-flash");
+  }
 
   if (!res.ok) {
     const errText = await res.text().catch(() => "");
-    throw new Error(`Gemini API ${res.status}: ${errText.slice(0, 200)}`);
+    let friendly = `Gemini API ${res.status}`;
+    try {
+      const parsed = JSON.parse(errText) as { error?: { message?: string } };
+      if (parsed?.error?.message) friendly = parsed.error.message;
+    } catch {
+      if (errText) friendly = `${friendly}: ${errText.slice(0, 160)}`;
+    }
+    throw new Error(friendly);
   }
 
   const data = (await res.json()) as {

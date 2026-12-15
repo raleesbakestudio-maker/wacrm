@@ -75,13 +75,20 @@ export async function POST(request: Request) {
       );
     }
 
-    const draft = await generateGeminiReply({
-      apiKey,
-      model: aiRow.model || "gemini-2.5-flash-lite",
-      systemPrompt: aiRow.system_prompt || "",
-      history,
-      maxOutputTokens: aiRow.max_output_tokens ?? 200,
-    });
+    let draft: string | null = null;
+    try {
+      draft = await generateGeminiReply({
+        apiKey,
+        model: aiRow.model || "gemini-2.5-flash-lite",
+        systemPrompt: aiRow.system_prompt || "",
+        history,
+        maxOutputTokens: aiRow.max_output_tokens ?? 200,
+      });
+    } catch (aiErr) {
+      const msg = aiErr instanceof Error ? aiErr.message : "Gemini request failed";
+      console.error("[POST /api/ai/draft] Gemini error:", msg);
+      return NextResponse.json({ error: msg }, { status: 502 });
+    }
 
     if (!draft) {
       return NextResponse.json(
