@@ -16,6 +16,7 @@ import {
   Square,
   Trash2,
   Loader2,
+  Sparkles,
 } from "lucide-react";
 import { toast } from "sonner";
 import { convertAudioBlobToMp3 } from "@/lib/whatsapp/audio-to-mp3";
@@ -73,6 +74,7 @@ export function MessageComposer({
 }: MessageComposerProps) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
+  const [draftingAi, setDraftingAi] = useState(false);
   const [quickReplies, setQuickReplies] = useState<QuickReply[]>([]);
   const [quickReplyModalOpen, setQuickReplyModalOpen] = useState(false);
   const [attachedMedia, setAttachedMedia] = useState<AttachedMedia | null>(null);
@@ -544,6 +546,31 @@ export function MessageComposer({
     []
   );
 
+  const handleAiDraft = useCallback(async () => {
+    if (!conversationId || draftingAi) return;
+    setDraftingAi(true);
+    try {
+      const res = await fetch("/api/ai/draft", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ conversationId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.error || "Failed to generate AI draft");
+        return;
+      }
+      if (data.draft) {
+        setText(data.draft);
+        toast.success("AI draft ready");
+      }
+    } catch {
+      toast.error("Could not generate AI draft");
+    } finally {
+      setDraftingAi(false);
+    }
+  }, [conversationId, draftingAi]);
+
   const handleSend = useCallback(async () => {
     const trimmed = text.trim();
     if ((!trimmed && !attachedMedia) || sending || sessionExpired) return;
@@ -940,6 +967,24 @@ export function MessageComposer({
             onClick={startVoiceRecording}
           >
             <Mic className="h-4 w-4" />
+          </GatedButton>
+
+          {/* AI Draft Button (✨) */}
+          <GatedButton
+            variant="ghost"
+            size="sm"
+            canAct={!readOnly}
+            gateReason="use AI draft"
+            title="Generate AI reply draft"
+            disabled={draftingAi || sessionExpired || sending}
+            onClick={handleAiDraft}
+            className="h-9 w-9 shrink-0 p-0 text-amber-400 hover:text-amber-300 hover:bg-slate-800 disabled:opacity-40"
+          >
+            {draftingAi ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Sparkles className="h-4 w-4" />
+            )}
           </GatedButton>
 
           {/* Send Button */}

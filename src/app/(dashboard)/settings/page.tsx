@@ -8,6 +8,7 @@ import {
   Palette,
   UsersRound,
   Database,
+  Bot,
 } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { WhatsAppConfig } from '@/components/settings/whatsapp-config';
@@ -17,11 +18,13 @@ import { SessionsCard } from '@/components/settings/sessions-card';
 import { AppearancePanel } from '@/components/settings/appearance-panel';
 import { MembersTab } from '@/components/settings/members-tab';
 import { DataRetentionTab } from '@/components/settings/data-retention-tab';
+import { AiSettingsTab } from '@/components/settings/ai-settings-tab';
 
 const TAB_VALUES = [
   'profile',
   'members',
   'whatsapp',
+  'ai',
   'data',
   'appearance',
 ] as const;
@@ -120,6 +123,13 @@ export default function SettingsPage() {
               WhatsApp Config
             </TabsTrigger>
             <TabsTrigger
+              value="ai"
+              className="data-active:bg-slate-800 data-active:text-primary text-slate-400"
+            >
+              <Bot className="size-4" />
+              AI Agent
+            </TabsTrigger>
+            <TabsTrigger
               value="data"
               className="data-active:bg-slate-800 data-active:text-primary text-slate-400"
             >
@@ -152,6 +162,10 @@ export default function SettingsPage() {
 
         <TabsContent value="whatsapp">
           {tab === 'whatsapp' && <WhatsAppConfig />}
+        </TabsContent>
+
+        <TabsContent value="ai">
+          {tab === 'ai' && <AiSettingsTab />}
         </TabsContent>
 
         <TabsContent value="data">

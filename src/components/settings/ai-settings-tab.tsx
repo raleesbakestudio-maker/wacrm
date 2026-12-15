@@ -1,0 +1,245 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
+import { Bot, Loader2, Save, Sparkles } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { GEMINI_MODELS } from '@/lib/ai/gemini';
+
+interface AiSettingsState {
+  enabled: boolean;
+  has_api_key: boolean;
+  api_key_masked: string | null;
+  model: string;
+  system_prompt: string;
+  max_output_tokens: number;
+  auto_pause_on_agent_reply: boolean;
+}
+
+export function AiSettingsTab() {
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [apiKeyInput, setApiKeyInput] = useState('');
+  const [state, setState] = useState<AiSettingsState>({
+    enabled: false,
+    has_api_key: false,
+    api_key_masked: null,
+    model: 'gemini-2.5-flash-lite',
+    system_prompt: '',
+    max_output_tokens: 200,
+    auto_pause_on_agent_reply: true,
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/settings/ai', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { settings?: AiSettingsState } | null) => {
+        if (!cancelled && data?.settings) {
+          setState(data.settings);
+        }
+      })
+      .catch(() => toast.error('Failed to load AI settings'))
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const payload: Record<string, unknown> = {
+        enabled: state.enabled,
+        model: state.model,
+        system_prompt: state.system_prompt,
+        max_output_tokens: state.max_output_tokens,
+        auto_pause_on_agent_reply: state.auto_pause_on_agent_reply,
+      };
+      if (apiKeyInput.trim()) {
+        payload.gemini_api_key = apiKeyInput.trim();
+      }
+
+      const res = await fetch('/api/settings/ai', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.error || 'Failed to save AI settings');
+        return;
+      }
+      if (data.settings) {
+        setState(data.settings);
+      }
+      setApiKeyInput('');
+      toast.success('AI settings saved');
+    } catch {
+      toast.error('Could not reach the server');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-12 text-slate-400">
+        <Loader2 className="size-5 animate-spin mr-2" />
+        Loading AI settings...
+      </div>
+    );
+  }
+
+  return (
+    <Card className="bg-slate-900 border-slate-700">
+      <CardHeader>
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <CardTitle className="text-white flex items-center gap-2">
+              <Bot className="size-5 text-primary" />
+              Low-Token Gemini AI Agent
+            </CardTitle>
+            <CardDescription className="text-slate-400 mt-1">
+              Replies automatically only when Flows &amp; Quick Replies do not match. Uses only the last 5 messages to minimize token usage.
+            </CardDescription>
+          </div>
+          <Button
+            type="button"
+            variant={state.enabled ? 'default' : 'outline'}
+            size="sm"
+            onClick={() => setState((prev) => ({ ...prev, enabled: !prev.enabled }))}
+            className={
+              state.enabled
+                ? 'bg-emerald-600 hover:bg-emerald-500 text-white shrink-0'
+                : 'border-slate-700 text-slate-300 hover:bg-slate-800 shrink-0'
+            }
+          >
+            <Sparkles className="size-3.5 mr-1.5" />
+            {state.enabled ? 'Auto-Reply: ON' : 'Auto-Reply: OFF'}
+          </Button>
+        </div>
+      </CardHeader>
+
+      <CardContent>
+        <form onSubmit={handleSave} className="space-y-5">
+          <div className="space-y-2">
+            <Label htmlFor="gemini_key" className="text-slate-200">
+              Gemini API Key
+            </Label>
+            <Input
+              id="gemini_key"
+              type="password"
+              value={apiKeyInput}
+              onChange={(e) => setApiKeyInput(e.target.value)}
+              placeholder={
+                state.has_api_key
+                  ? `Saved (${state.api_key_masked}) — paste new key to replace`
+                  : 'AIzaSy...'
+              }
+              className="bg-slate-950 border-slate-700 text-white"
+            />
+            <p className="text-xs text-slate-500">
+              Encrypted with AES-256-GCM. You can reuse your existing Google AI Studio Gemini key.
+            </p>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label htmlFor="gemini_model" className="text-slate-200">
+                Model
+              </Label>
+              <select
+                id="gemini_model"
+                value={state.model}
+                onChange={(e) => setState((prev) => ({ ...prev, model: e.target.value }))}
+                className="w-full h-9 rounded-md border border-slate-700 bg-slate-950 px-3 text-sm text-white"
+              >
+                {GEMINI_MODELS.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="max_tokens" className="text-slate-200">
+                Max Reply Tokens (80 – 500)
+              </Label>
+              <Input
+                id="max_tokens"
+                type="number"
+                min={80}
+                max={500}
+                value={state.max_output_tokens}
+                onChange={(e) =>
+                  setState((prev) => ({
+                    ...prev,
+                    max_output_tokens: Number(e.target.value) || 200,
+                  }))
+                }
+                className="bg-slate-950 border-slate-700 text-white"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="system_prompt" className="text-slate-200">
+              Business Knowledge / FAQ (Keep it short to save tokens)
+            </Label>
+            <Textarea
+              id="system_prompt"
+              rows={6}
+              value={state.system_prompt}
+              onChange={(e) =>
+                setState((prev) => ({ ...prev, system_prompt: e.target.value }))
+              }
+              placeholder={
+                '- Brand: RaleesBake Studio\n- Starter Class: ₹49 (4-day online baking class)\n- Payment link: https://crm.raleesbakestudio.com/49bot\n- Support contact: +91 8111943760'
+              }
+              className="bg-slate-950 border-slate-700 text-white text-sm"
+            />
+          </div>
+
+          <label className="flex items-center gap-2.5 text-sm text-slate-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={state.auto_pause_on_agent_reply}
+              onChange={(e) =>
+                setState((prev) => ({
+                  ...prev,
+                  auto_pause_on_agent_reply: e.target.checked,
+                }))
+              }
+              className="accent-emerald-500 h-4 w-4"
+            />
+            <span>
+              Auto-pause AI for 24 hours whenever a staff member replies manually
+            </span>
+          </label>
+
+          <Button
+            type="submit"
+            disabled={saving}
+            className="bg-primary hover:bg-primary/90 text-primary-foreground"
+          >
+            {saving ? (
+              <Loader2 className="size-4 mr-2 animate-spin" />
+            ) : (
+              <Save className="size-4 mr-2" />
+            )}
+            Save AI Settings
+          </Button>
+        </form>
+      </CardContent>
+    </Card>
+  );
+}

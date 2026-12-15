@@ -413,6 +413,26 @@ export async function POST(request: Request) {
       )
     }
 
+    // Auto-pause AI fallback for 24h when a human agent replies
+    try {
+      if (conversation.account_id) {
+        const { data: aiCfg } = await supabaseAdmin()
+          .from('ai_settings')
+          .select('auto_pause_on_agent_reply')
+          .eq('account_id', conversation.account_id)
+          .maybeSingle()
+        if (aiCfg?.auto_pause_on_agent_reply !== false) {
+          const pausedUntil = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+          await supabaseAdmin()
+            .from('conversations')
+            .update({ ai_paused_until: pausedUntil })
+            .eq('id', conversation_id)
+        }
+      }
+    } catch (aiPauseErr) {
+      console.warn('[ai] pause-on-agent-send failed:', aiPauseErr)
+    }
+
     return NextResponse.json({
       success: true,
       message_id: messageRecord.id,

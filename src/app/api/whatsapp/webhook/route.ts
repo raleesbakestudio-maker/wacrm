@@ -10,6 +10,7 @@ import { verifyMetaWebhookSignature } from '@/lib/whatsapp/webhook-signature'
 import { runAutomationsForTrigger } from '@/lib/automations/engine'
 import { dispatchInboundToFlows } from '@/lib/flows/engine'
 import { matchAndSendQuickReply } from '@/lib/whatsapp/quick-reply-dispatcher'
+import { maybeSendAiFallbackReply } from '@/lib/ai/fallback'
 import {
   handleTemplateWebhookChange,
   isTemplateWebhookField,
@@ -849,8 +850,9 @@ async function processMessage(
   }
 
   // Quick Reply / Simple Bot match (e.g. '1', 'starter', 'payment', 'hi')
+  let quickReplyMatched = false
   if (!flowConsumed && inboundText) {
-    matchAndSendQuickReply({
+    quickReplyMatched = await matchAndSendQuickReply({
       accountId,
       phoneNumberId,
       accessToken,
@@ -858,7 +860,28 @@ async function processMessage(
       inboundText,
       conversationId: conversation.id,
       contactId: contactRecord.id,
-    }).catch((err) => console.error('[quick-replies] auto-reply failed:', err))
+    }).catch((err) => {
+      console.error('[quick-replies] auto-reply failed:', err)
+      return false
+    })
+  }
+
+  // Low-token Gemini AI fallback — only runs when Flow & Quick Reply did not handle it
+  if (
+    !flowConsumed &&
+    !quickReplyMatched &&
+    inboundText.trim() &&
+    !OPT_OUT_KEYWORDS.has(normalizedInbound) &&
+    !OPT_IN_KEYWORDS.has(normalizedInbound)
+  ) {
+    maybeSendAiFallbackReply({
+      accountId,
+      phoneNumberId,
+      accessToken,
+      toPhone: contactRecord.phone,
+      conversationId: conversation.id,
+      aiPausedUntil: conversation.ai_paused_until ?? null,
+    }).catch((err) => console.error('[ai-fallback] failed:', err))
   }
 
   // Fire any automations that react to this webhook event. All dispatches
