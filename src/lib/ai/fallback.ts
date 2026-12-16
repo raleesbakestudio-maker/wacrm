@@ -13,6 +13,10 @@ import {
 
 const MAX_AUDIO_BYTES = 1_000_000; // ~1 MB (~45-60s voice note) to keep token cost low
 
+// Short closing/acknowledgement messages that need zero AI reply (saves tokens)
+const ACK_ONLY_REGEX =
+  /^(ok|okay|kk|k|oky|thanks|thank you|thx|tq|ty|shari|seri|nandi|fine|good|great|super|nice|done|noted|welcome|👍+|🙏+|👌+|❤️+|😊+|👏+|🎉+)[.!?\s]*$/i;
+
 export interface AiFallbackInput {
   accountId: string;
   phoneNumberId: string;
@@ -20,6 +24,7 @@ export interface AiFallbackInput {
   toPhone: string;
   conversationId: string;
   aiPausedUntil?: string | null;
+  inboundText?: string | null;
   inboundAudioId?: string | null;
   inboundAudioMime?: string | null;
 }
@@ -32,6 +37,14 @@ export interface AiFallbackInput {
 export async function maybeSendAiFallbackReply(
   input: AiFallbackInput,
 ): Promise<boolean> {
+  if (
+    !input.inboundAudioId &&
+    input.inboundText &&
+    ACK_ONLY_REGEX.test(input.inboundText.trim())
+  ) {
+    return false;
+  }
+
   if (
     input.aiPausedUntil &&
     new Date(input.aiPausedUntil).getTime() > Date.now()

@@ -886,6 +886,7 @@ async function processMessage(
       toPhone: contactRecord.phone,
       conversationId: conversation.id,
       aiPausedUntil: conversation.ai_paused_until ?? null,
+      inboundText,
       inboundAudioId,
       inboundAudioMime,
     }).catch((err) => console.error('[ai-fallback] failed:', err))
