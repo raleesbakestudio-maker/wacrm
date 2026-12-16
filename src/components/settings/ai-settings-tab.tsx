@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { Bot, Loader2, Save, Sparkles } from 'lucide-react';
+import { Bot, ExternalLink, Info, Loader2, MessageCircle, Save, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -261,6 +261,58 @@ export function AiSettingsTab() {
             Save AI Settings
           </Button>
         </form>
+
+        {/* Setup Guide, Token-Saving Notes & Support Links */}
+        <div className="mt-6 rounded-xl border border-slate-800 bg-slate-950/70 p-4 space-y-3">
+          <div className="flex items-center gap-2 text-sm font-semibold text-white">
+            <Info className="size-4 text-primary shrink-0" />
+            <span>Quick Setup Guide &amp; Token-Saving Notes</span>
+          </div>
+          <ul className="space-y-1.5 text-xs text-slate-400 list-disc pl-4">
+            <li>
+              <strong className="text-slate-200">Get your Gemini API Key:</strong> Open{' '}
+              <a
+                href="https://aistudio.google.com/apikey"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-emerald-400 hover:underline font-medium"
+              >
+                Google AI Studio (aistudio.google.com/apikey)
+                <ExternalLink className="size-3" />
+              </a>{' '}
+              → Sign in with Google → click <em>Create API Key</em> → paste it above.
+            </li>
+            <li>
+              <strong className="text-slate-200">Flows &amp; Quick Replies First (0 Tokens):</strong> AI only replies when your Chatbot Flows and Quick Replies do not match.
+            </li>
+            <li>
+              <strong className="text-slate-200">Smart Cost Control:</strong> Short replies (&ldquo;Ok / Thanks / 👍&rdquo;) are skipped automatically, staff replies pause AI for 24 hours, and only voice notes under 1 MB (~45–60s) are processed.
+            </li>
+            <li>
+              <strong className="text-slate-200">Keep FAQ Short:</strong> Write crisp bullet points in Business Knowledge to keep token usage minimal.
+            </li>
+          </ul>
+          <div className="pt-2 border-t border-slate-800 flex flex-wrap items-center gap-3">
+            <a
+              href="https://aistudio.google.com/apikey"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 transition-colors"
+            >
+              <ExternalLink className="size-3.5 text-primary" />
+              Get Gemini API Key
+            </a>
+            <a
+              href="https://wa.me/917025621270?text=Hi%2C%20I%20need%20help%20setting%20up%20the%20AI%20Agent."
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 transition-colors"
+            >
+              <MessageCircle className="size-3.5" />
+              WhatsApp Support (+91 70256 21270)
+            </a>
+          </div>
+        </div>
       </CardContent>
     </Card>
   );
