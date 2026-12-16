@@ -69,6 +69,33 @@ export async function maybeSendAiFallbackReply(
 
   const apiKey = decrypt(aiRow.gemini_api_key);
 
+  // Load contact's CRM tags (and skip AI if Opted Out)
+  let contactTags: string[] = [];
+  try {
+    const { data: convRow } = await admin
+      .from("conversations")
+      .select("contact_id")
+      .eq("id", input.conversationId)
+      .maybeSingle();
+    if (convRow?.contact_id) {
+      const { data: ctRows } = await admin
+        .from("contact_tags")
+        .select("tag:tags(name)")
+        .eq("contact_id", convRow.contact_id);
+      contactTags = (ctRows ?? [])
+        .map((r: { tag: { name?: string } | Array<{ name?: string }> | null }) =>
+          Array.isArray(r.tag) ? r.tag[0]?.name : r.tag?.name,
+        )
+        .filter((n: string | undefined): n is string => Boolean(n?.trim()));
+    }
+  } catch {
+    // non-fatal
+  }
+
+  if (contactTags.some((t) => t.trim().toLowerCase() === "opted out")) {
+    return false;
+  }
+
   const { data: recentMsgs } = await admin
     .from("messages")
     .select("sender_type, content_text")
@@ -136,6 +163,7 @@ export async function maybeSendAiFallbackReply(
     history,
     maxOutputTokens: aiRow.max_output_tokens ?? 200,
     inlineMedia,
+    contactTags,
   });
 
   if (!reply) return false;

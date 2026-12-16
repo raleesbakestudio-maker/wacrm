@@ -16,6 +16,7 @@ export interface GenerateGeminiReplyParams {
   history: ChatTurn[];
   maxOutputTokens?: number;
   inlineMedia?: InlineMediaInput;
+  contactTags?: string[];
 }
 
 export const GEMINI_MODELS = [
@@ -38,12 +39,20 @@ export async function generateGeminiReply({
   history,
   maxOutputTokens = 200,
   inlineMedia,
+  contactTags,
 }: GenerateGeminiReplyParams): Promise<string | null> {
   if (!apiKey.trim() || (history.length === 0 && !inlineMedia)) return null;
 
-  const combinedSystem = systemPrompt.trim()
-    ? `${DEFAULT_SYSTEM_GUARD}\n\nBusiness Knowledge:\n${systemPrompt.trim()}`
-    : DEFAULT_SYSTEM_GUARD;
+  const tagContext =
+    contactTags && contactTags.length > 0
+      ? `\n\nCustomer CRM Tags: ${contactTags.join(", ")}`
+      : "";
+
+  const combinedSystem = (
+    systemPrompt.trim()
+      ? `${DEFAULT_SYSTEM_GUARD}\n\nBusiness Knowledge:\n${systemPrompt.trim()}`
+      : DEFAULT_SYSTEM_GUARD
+  ) + tagContext;
 
   // Merge consecutive turns of the same role and ensure the request
   // starts and ends with a `user` turn (Gemini rejects requests ending

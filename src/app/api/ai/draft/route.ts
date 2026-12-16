@@ -31,7 +31,7 @@ export async function POST(request: Request) {
     // Verify conversation belongs to caller's account
     const { data: conv } = await ctx.supabase
       .from("conversations")
-      .select("id")
+      .select("id, contact_id")
       .eq("id", conversationId)
       .eq("account_id", ctx.accountId)
       .maybeSingle();
@@ -58,6 +58,23 @@ export async function POST(request: Request) {
     }
 
     const apiKey = decrypt(aiRow.gemini_api_key);
+
+    let contactTags: string[] = [];
+    if (conv.contact_id) {
+      try {
+        const { data: ctRows } = await admin
+          .from("contact_tags")
+          .select("tag:tags(name)")
+          .eq("contact_id", conv.contact_id);
+        contactTags = (ctRows ?? [])
+          .map((r: { tag: { name?: string } | Array<{ name?: string }> | null }) =>
+            Array.isArray(r.tag) ? r.tag[0]?.name : r.tag?.name,
+          )
+          .filter((n: string | undefined): n is string => Boolean(n?.trim()));
+      } catch {
+        // non-fatal
+      }
+    }
 
     // Load only the last 5 messages to keep tokens minimal
     const { data: recentMsgs } = await admin
@@ -140,6 +157,7 @@ export async function POST(request: Request) {
         history,
         maxOutputTokens: aiRow.max_output_tokens ?? 200,
         inlineMedia,
+        contactTags,
       });
     } catch (aiErr) {
       const msg = aiErr instanceof Error ? aiErr.message : "Gemini request failed";
