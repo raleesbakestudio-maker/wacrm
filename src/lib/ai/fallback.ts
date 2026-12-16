@@ -8,10 +8,11 @@ import {
 import {
   generateGeminiReply,
   type ChatTurn,
-  type InlineAudioInput,
+  type InlineMediaInput,
 } from "@/lib/ai/gemini";
 
 const MAX_AUDIO_BYTES = 1_000_000; // ~1 MB (~45-60s voice note) to keep token cost low
+const MAX_IMAGE_BYTES = 2_000_000; // ~2 MB max image size
 
 // Short closing/acknowledgement messages that need zero AI reply (saves tokens)
 const ACK_ONLY_REGEX =
@@ -27,6 +28,8 @@ export interface AiFallbackInput {
   inboundText?: string | null;
   inboundAudioId?: string | null;
   inboundAudioMime?: string | null;
+  inboundImageId?: string | null;
+  inboundImageMime?: string | null;
 }
 
 /**
@@ -39,6 +42,7 @@ export async function maybeSendAiFallbackReply(
 ): Promise<boolean> {
   if (
     !input.inboundAudioId &&
+    !input.inboundImageId &&
     input.inboundText &&
     ACK_ONLY_REGEX.test(input.inboundText.trim())
   ) {
@@ -83,11 +87,18 @@ export async function maybeSendAiFallbackReply(
       text: m.content_text,
     }));
 
-  let inlineAudio: InlineAudioInput | undefined;
-  if (input.inboundAudioId) {
+  let inlineMedia: InlineMediaInput | undefined;
+  const mediaId = input.inboundAudioId || input.inboundImageId;
+  const mediaKind: "audio" | "image" | null = input.inboundAudioId
+    ? "audio"
+    : input.inboundImageId
+      ? "image"
+      : null;
+
+  if (mediaId && mediaKind) {
     try {
       const mediaMeta = await getMediaUrl({
-        mediaId: input.inboundAudioId,
+        mediaId,
         accessToken: input.accessToken,
       });
       if (mediaMeta?.url) {
@@ -95,23 +106,28 @@ export async function maybeSendAiFallbackReply(
           downloadUrl: mediaMeta.url,
           accessToken: input.accessToken,
         });
-        if (buffer.length > 0 && buffer.length <= MAX_AUDIO_BYTES) {
-          inlineAudio = {
+        const maxBytes =
+          mediaKind === "image" ? MAX_IMAGE_BYTES : MAX_AUDIO_BYTES;
+        if (buffer.length > 0 && buffer.length <= maxBytes) {
+          inlineMedia = {
+            kind: mediaKind,
             mimeType:
-              input.inboundAudioMime ||
+              (mediaKind === "image"
+                ? input.inboundImageMime
+                : input.inboundAudioMime) ||
               mediaMeta.mimeType ||
               contentType ||
-              "audio/ogg",
+              (mediaKind === "image" ? "image/jpeg" : "audio/ogg"),
             base64Data: buffer.toString("base64"),
           };
         }
       }
-    } catch (audioErr) {
-      console.warn("[ai-fallback] failed to fetch inbound audio:", audioErr);
+    } catch (mediaErr) {
+      console.warn(`[ai-fallback] failed to fetch inbound ${mediaKind}:`, mediaErr);
     }
   }
 
-  if (history.length === 0 && !inlineAudio) return false;
+  if (history.length === 0 && !inlineMedia) return false;
 
   const reply = await generateGeminiReply({
     apiKey,
@@ -119,7 +135,7 @@ export async function maybeSendAiFallbackReply(
     systemPrompt: aiRow.system_prompt || "",
     history,
     maxOutputTokens: aiRow.max_output_tokens ?? 200,
-    inlineAudio,
+    inlineMedia,
   });
 
   if (!reply) return false;

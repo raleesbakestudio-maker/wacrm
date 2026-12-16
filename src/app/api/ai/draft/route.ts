@@ -6,10 +6,11 @@ import { downloadMedia, getMediaUrl } from "@/lib/whatsapp/meta-api";
 import {
   generateGeminiReply,
   type ChatTurn,
-  type InlineAudioInput,
+  type InlineMediaInput,
 } from "@/lib/ai/gemini";
 
 const MAX_AUDIO_BYTES = 1_000_000;
+const MAX_IMAGE_BYTES = 2_000_000;
 
 export async function POST(request: Request) {
   try {
@@ -74,16 +75,18 @@ export async function POST(request: Request) {
         text: m.content_text,
       }));
 
-    // If the latest message is a customer voice note, attach it for Gemini
-    let inlineAudio: InlineAudioInput | undefined;
+    // If the latest message is a customer voice note or image, attach it for Gemini
+    let inlineMedia: InlineMediaInput | undefined;
     const latestMsg = chronological[chronological.length - 1] as
       | { sender_type: string; content_type: string; media_url: string | null }
       | undefined;
     if (
       latestMsg?.sender_type === "customer" &&
-      latestMsg.content_type === "audio" &&
+      (latestMsg.content_type === "audio" || latestMsg.content_type === "image") &&
       latestMsg.media_url?.startsWith("/api/whatsapp/media/")
     ) {
+      const mediaKind: "audio" | "image" =
+        latestMsg.content_type === "image" ? "image" : "audio";
       try {
         const mediaId = latestMsg.media_url.replace("/api/whatsapp/media/", "").split("?")[0];
         const { data: waCfg } = await admin
@@ -102,22 +105,28 @@ export async function POST(request: Request) {
               downloadUrl: mediaMeta.url,
               accessToken: waToken,
             });
-            if (buffer.length > 0 && buffer.length <= MAX_AUDIO_BYTES) {
-              inlineAudio = {
-                mimeType: mediaMeta.mimeType || contentType || "audio/ogg",
+            const maxBytes =
+              mediaKind === "image" ? MAX_IMAGE_BYTES : MAX_AUDIO_BYTES;
+            if (buffer.length > 0 && buffer.length <= maxBytes) {
+              inlineMedia = {
+                kind: mediaKind,
+                mimeType:
+                  mediaMeta.mimeType ||
+                  contentType ||
+                  (mediaKind === "image" ? "image/jpeg" : "audio/ogg"),
                 base64Data: buffer.toString("base64"),
               };
             }
           }
         }
-      } catch (audioErr) {
-        console.warn("[POST /api/ai/draft] audio fetch failed:", audioErr);
+      } catch (mediaErr) {
+        console.warn(`[POST /api/ai/draft] ${mediaKind} fetch failed:`, mediaErr);
       }
     }
 
-    if (history.length === 0 && !inlineAudio) {
+    if (history.length === 0 && !inlineMedia) {
       return NextResponse.json(
-        { error: "No recent text or voice messages to draft from" },
+        { error: "No recent text, voice, or image messages to draft from" },
         { status: 400 },
       );
     }
@@ -130,7 +139,7 @@ export async function POST(request: Request) {
         systemPrompt: aiRow.system_prompt || "",
         history,
         maxOutputTokens: aiRow.max_output_tokens ?? 200,
-        inlineAudio,
+        inlineMedia,
       });
     } catch (aiErr) {
       const msg = aiErr instanceof Error ? aiErr.message : "Gemini request failed";

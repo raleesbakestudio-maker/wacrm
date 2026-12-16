@@ -870,12 +870,16 @@ async function processMessage(
     message.type === 'audio' ? (message.audio?.id ?? null) : null
   const inboundAudioMime =
     message.type === 'audio' ? (message.audio?.mime_type ?? null) : null
+  const inboundImageId =
+    message.type === 'image' ? (message.image?.id ?? null) : null
+  const inboundImageMime =
+    message.type === 'image' ? (message.image?.mime_type ?? null) : null
 
   // Low-token Gemini AI fallback — only runs when Flow & Quick Reply did not handle it
   if (
     !flowConsumed &&
     !quickReplyMatched &&
-    (inboundText.trim() || inboundAudioId) &&
+    (inboundText.trim() || inboundAudioId || inboundImageId) &&
     !OPT_OUT_KEYWORDS.has(normalizedInbound) &&
     !OPT_IN_KEYWORDS.has(normalizedInbound)
   ) {
@@ -889,6 +893,8 @@ async function processMessage(
       inboundText,
       inboundAudioId,
       inboundAudioMime,
+      inboundImageId,
+      inboundImageMime,
     }).catch((err) => console.error('[ai-fallback] failed:', err))
   }
 
