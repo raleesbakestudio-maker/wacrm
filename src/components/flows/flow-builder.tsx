@@ -249,27 +249,60 @@ function TriggerPanel({
           </Select>
         </div>
         {state.trigger_type === "keyword" && (
-          <div>
-            <label className="mb-1 block text-xs text-slate-400">
-              Keywords (comma-separated)
-            </label>
-            <KeywordInput
-              keywords={
-                Array.isArray(state.trigger_config.keywords)
-                  ? (state.trigger_config.keywords as string[])
-                  : []
-              }
-              onChange={(kw) =>
-                setState((s) => ({
-                  ...s,
-                  trigger_config: {
-                    ...s.trigger_config,
-                    keywords: kw,
-                  },
-                }))
-              }
-              placeholder="support, help, hi, bake"
-            />
+          <div className="space-y-3 sm:col-span-2">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs text-slate-400">
+                  Keywords (comma-separated)
+                </label>
+                <KeywordInput
+                  keywords={
+                    Array.isArray(state.trigger_config.keywords)
+                      ? (state.trigger_config.keywords as string[])
+                      : []
+                  }
+                  onChange={(kw) =>
+                    setState((s) => ({
+                      ...s,
+                      trigger_config: {
+                        ...s.trigger_config,
+                        keywords: kw,
+                      },
+                    }))
+                  }
+                  placeholder="support, help, hi, bake"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-slate-400">
+                  Match Type
+                </label>
+                <Select
+                  value={(state.trigger_config.match_type as string) || "contains"}
+                  onValueChange={(v) =>
+                    setState((s) => ({
+                      ...s,
+                      trigger_config: {
+                        ...s.trigger_config,
+                        match_type: v as "contains" | "exact",
+                      },
+                    }))
+                  }
+                >
+                  <SelectTrigger className="bg-slate-800 border-slate-700">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="contains">
+                      Contains (anywhere in message)
+                    </SelectItem>
+                    <SelectItem value="exact">
+                      Exact Match (full message)
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
           </div>
         )}
       </div>

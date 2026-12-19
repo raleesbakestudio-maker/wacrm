@@ -129,10 +129,12 @@ export function matchesKeywordTrigger(
 ): boolean {
   if (!text || !cfg.keywords?.length) return false;
   const matchType = cfg.match_type ?? "contains";
-  const haystack = cfg.case_sensitive ? text : text.toLowerCase();
+  const trimmedText = text.trim();
+  const haystack = cfg.case_sensitive ? trimmedText : trimmedText.toLowerCase();
   for (const raw of cfg.keywords) {
     if (!raw) continue;
-    const needle = cfg.case_sensitive ? raw : raw.toLowerCase();
+    const trimmedRaw = raw.trim();
+    const needle = cfg.case_sensitive ? trimmedRaw : trimmedRaw.toLowerCase();
     if (matchType === "exact" ? haystack === needle : haystack.includes(needle)) {
       return true;
     }

@@ -879,27 +879,60 @@ function TriggerEditSheet({
           </div>
 
           {state.trigger_type === "keyword" && (
-            <div>
-              <label className="mb-1 block text-xs text-slate-400 font-medium">
-                Keywords (comma-separated)
-              </label>
-              <KeywordInput
-                keywords={keywords}
-                onChange={(kw) =>
-                  setState((s) => ({
-                    ...s,
-                    trigger_config: {
-                      ...s.trigger_config,
-                      keywords: kw,
-                    },
-                  }))
-                }
-                placeholder="support, help, hi, bake"
-                className="bg-slate-800 border-slate-700"
-              />
-              <p className="mt-1 text-[11px] text-slate-500">
-                Incoming messages matching any of these words will launch this flow.
-              </p>
+            <div className="space-y-3">
+              <div>
+                <label className="mb-1 block text-xs text-slate-400 font-medium">
+                  Keywords (comma-separated)
+                </label>
+                <KeywordInput
+                  keywords={keywords}
+                  onChange={(kw) =>
+                    setState((s) => ({
+                      ...s,
+                      trigger_config: {
+                        ...s.trigger_config,
+                        keywords: kw,
+                      },
+                    }))
+                  }
+                  placeholder="support, help, hi, bake"
+                  className="bg-slate-800 border-slate-700"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-slate-400 font-medium">
+                  Match Type
+                </label>
+                <Select
+                  value={(state.trigger_config.match_type as string) || "contains"}
+                  onValueChange={(v) =>
+                    setState((s) => ({
+                      ...s,
+                      trigger_config: {
+                        ...s.trigger_config,
+                        match_type: v as "contains" | "exact",
+                      },
+                    }))
+                  }
+                >
+                  <SelectTrigger className="bg-slate-800 border-slate-700">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="bg-slate-800 border-slate-700">
+                    <SelectItem value="contains">
+                      Contains (matches anywhere in message)
+                    </SelectItem>
+                    <SelectItem value="exact">
+                      Exact Match (full message must match)
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  {(state.trigger_config.match_type as string) === "exact"
+                    ? "Only messages matching the full keyword/phrase will launch this flow. Commas separate multiple keywords."
+                    : "Incoming messages containing any of these words will launch this flow."}
+                </p>
+              </div>
             </div>
           )}
 
