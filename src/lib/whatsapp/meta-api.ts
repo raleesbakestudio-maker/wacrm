@@ -961,3 +961,43 @@ export async function downloadMedia(
   const buffer = Buffer.from(await response.arrayBuffer())
   return { buffer, contentType }
 }
+
+/**
+ * Sends a Meta AUTHENTICATION template. Meta wants the code twice: once in the
+ * body and once as the value of the copy-code button.
+ */
+export async function sendAuthenticationTemplate(args: {
+  phoneNumberId: string
+  accessToken: string
+  to: string
+  templateName: string
+  language: string
+  code: string
+}): Promise<MetaSendResult> {
+  const parameters = [{ type: 'text', text: args.code }]
+  const response = await fetch(`${META_API_BASE}/${args.phoneNumberId}/messages`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${args.accessToken}`,
+    },
+    body: JSON.stringify({
+      messaging_product: 'whatsapp',
+      to: args.to,
+      type: 'template',
+      template: {
+        name: args.templateName,
+        language: { code: args.language },
+        components: [
+          { type: 'body', parameters },
+          { type: 'button', sub_type: 'url', index: '0', parameters },
+        ],
+      },
+    }),
+  })
+  if (!response.ok) {
+    await throwMetaError(response, `Meta API error: ${response.status}`)
+  }
+  const data = await response.json()
+  return { messageId: data.messages[0].id }
+}
