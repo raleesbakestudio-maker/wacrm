@@ -29,15 +29,29 @@ export async function POST(request: Request) {
       return jsonWithCors({ error: 'WhatsApp not configured in wacrm.' }, { status: 400 })
     }
 
-    await sendAuthenticationTemplate({
-      phoneNumberId: config.phone_number_id,
-      accessToken: decrypt(config.access_token),
-      to: phone,
-      templateName: process.env.OTP_TEMPLATE_NAME || 'rbs_login_code',
-      language: process.env.OTP_TEMPLATE_LANGUAGE || 'en_US',
-      code,
-    })
-    return jsonWithCors({ success: true })
+    const templateName = process.env.OTP_TEMPLATE_NAME || 'rbs_login_code'
+    const primaryLang = process.env.OTP_TEMPLATE_LANGUAGE || 'en'
+    const langsToTry = primaryLang === 'en_US' ? ['en_US', 'en'] : [primaryLang, 'en_US']
+
+    let lastErr: unknown = null
+    for (const language of langsToTry) {
+      try {
+        await sendAuthenticationTemplate({
+          phoneNumberId: config.phone_number_id,
+          accessToken: decrypt(config.access_token),
+          to: phone,
+          templateName,
+          language,
+          code,
+        })
+        return jsonWithCors({ success: true })
+      } catch (e) {
+        lastErr = e
+        const msg = e instanceof Error ? e.message : String(e)
+        if (!msg.includes('132001')) break
+      }
+    }
+    throw lastErr instanceof Error ? lastErr : new Error('Meta API send failed')
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Meta API send failed'
     return jsonWithCors({ error: message }, { status: 502 })
