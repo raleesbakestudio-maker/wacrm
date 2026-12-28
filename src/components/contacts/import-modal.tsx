@@ -96,6 +96,7 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
   const [file, setFile] = useState<File | null>(null);
   const [parsedRows, setParsedRows] = useState<ParsedRow[]>([]);
   const [importing, setImporting] = useState(false);
+  const [progress, setProgress] = useState<{ processed: number; total: number } | null>(null);
   const [result, setResult] = useState<{ imported: number; failed: number } | null>(null);
 
   // Tags state
@@ -232,112 +233,140 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
 
       const accountId = profile?.account_id;
 
-      // Batch process in chunks of 100 with bulk insert + bulk tag upsert
-      const chunkSize = 100;
-      for (let i = 0; i < parsedRows.length; i += chunkSize) {
-        const chunk = parsedRows.slice(i, i + chunkSize);
-
-        // Gather phones in this chunk (both formatted with '+' and sanitized digits)
-        const chunkPhones = chunk.map((r) => r.phone);
-        const chunkSanitized = chunkPhones.map((p) => sanitizePhoneForMeta(p));
-        const allSearchPhones = Array.from(new Set([...chunkPhones, ...chunkSanitized]));
-
-        let existingQuery = supabase
-          .from('contacts')
-          .select('id, phone, name')
-          .in('phone', allSearchPhones);
-
-        if (accountId) {
-          existingQuery = existingQuery.eq('account_id', accountId);
+      // Deduplicate across the entire CSV upfront
+      const seenAll = new Set<string>();
+      const uniqueRows: ParsedRow[] = [];
+      let csvDupes = 0;
+      for (const r of parsedRows) {
+        const norm = sanitizePhoneForMeta(r.phone);
+        if (seenAll.has(norm)) {
+          csvDupes++;
+          continue;
         }
+        seenAll.add(norm);
+        uniqueRows.push(r);
+      }
+      imported += csvDupes;
+      setProgress({ processed: csvDupes, total: parsedRows.length });
 
-        const { data: existingRows } = await existingQuery;
+      // Process in safe 50-row chunks (max 100 phones in GET query URL)
+      const chunkSize = 50;
+      for (let i = 0; i < uniqueRows.length; i += chunkSize) {
+        const chunk = uniqueRows.slice(i, i + chunkSize);
 
-        const existingMap = new Map<string, string>();
-        for (const row of existingRows ?? []) {
-          existingMap.set(sanitizePhoneForMeta(row.phone), row.id);
-        }
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const chunkPhones = chunk.map((r) => r.phone);
+            const chunkSanitized = chunkPhones.map((p) => sanitizePhoneForMeta(p));
+            const allSearchPhones = Array.from(new Set([...chunkPhones, ...chunkSanitized]));
 
-        const contactIdsForTags = new Set<string>();
-        const toInsert: Array<{
-          user_id: string;
-          account_id: string | null | undefined;
-          phone: string;
-          name: string | null;
-          email: string | null;
-          company: string | null;
-        }> = [];
-        const pendingNorms = new Set<string>();
+            let existingQuery = supabase
+              .from('contacts')
+              .select('id, phone, name')
+              .in('phone', allSearchPhones);
 
-        for (const row of chunk) {
-          const norm = sanitizePhoneForMeta(row.phone);
-          const existingContactId = existingMap.get(norm);
-
-          if (existingContactId) {
-            imported++;
-            if (selectedTagIds.length > 0) {
-              contactIdsForTags.add(existingContactId);
+            if (accountId) {
+              existingQuery = existingQuery.eq('account_id', accountId);
             }
-          } else if (pendingNorms.has(norm)) {
-            // Duplicate within same CSV chunk
-            imported++;
-          } else {
-            pendingNorms.add(norm);
-            toInsert.push({
-              user_id: user.id,
-              account_id: accountId,
-              phone: row.phone,
-              name: row.name || null,
-              email: row.email || null,
-              company: row.company || null,
-            });
-          }
-        }
 
-        if (toInsert.length > 0) {
-          const { data: insertedRows, error: bulkErr } = await supabase
-            .from('contacts')
-            .insert(toInsert)
-            .select('id');
+            const { data: existingRows, error: existErr } = await existingQuery;
+            if (existErr) throw existErr;
 
-          if (!bulkErr && insertedRows) {
-            imported += insertedRows.length;
-            if (selectedTagIds.length > 0) {
-              for (const r of insertedRows) {
-                contactIdsForTags.add(r.id);
-              }
+            const existingMap = new Map<string, string>();
+            for (const row of existingRows ?? []) {
+              existingMap.set(sanitizePhoneForMeta(row.phone), row.id);
             }
-          } else {
-            // Fallback row-by-row if a single row in the batch failed
-            for (const item of toInsert) {
-              const { data: newC, error: insErr } = await supabase
-                .from('contacts')
-                .insert(item)
-                .select('id')
-                .single();
-              if (insErr) {
-                failed++;
-              } else if (newC?.id) {
+
+            const contactIdsForTags = new Set<string>();
+            const toInsert: Array<{
+              user_id: string;
+              account_id: string | null | undefined;
+              phone: string;
+              name: string | null;
+              email: string | null;
+              company: string | null;
+            }> = [];
+
+            for (const row of chunk) {
+              const norm = sanitizePhoneForMeta(row.phone);
+              const existingContactId = existingMap.get(norm);
+
+              if (existingContactId) {
                 imported++;
                 if (selectedTagIds.length > 0) {
-                  contactIdsForTags.add(newC.id);
+                  contactIdsForTags.add(existingContactId);
+                }
+              } else {
+                toInsert.push({
+                  user_id: user.id,
+                  account_id: accountId,
+                  phone: row.phone,
+                  name: row.name || null,
+                  email: row.email || null,
+                  company: row.company || null,
+                });
+              }
+            }
+
+            if (toInsert.length > 0) {
+              const { data: insertedRows, error: bulkErr } = await supabase
+                .from('contacts')
+                .insert(toInsert)
+                .select('id');
+
+              if (!bulkErr && insertedRows) {
+                imported += insertedRows.length;
+                if (selectedTagIds.length > 0) {
+                  for (const r of insertedRows) {
+                    contactIdsForTags.add(r.id);
+                  }
+                }
+              } else {
+                for (const item of toInsert) {
+                  const { data: newC, error: insErr } = await supabase
+                    .from('contacts')
+                    .insert(item)
+                    .select('id')
+                    .single();
+                  if (insErr) {
+                    failed++;
+                  } else if (newC?.id) {
+                    imported++;
+                    if (selectedTagIds.length > 0) {
+                      contactIdsForTags.add(newC.id);
+                    }
+                  }
                 }
               }
             }
+
+            if (selectedTagIds.length > 0 && contactIdsForTags.size > 0) {
+              const allTagRows: Array<{ contact_id: string; tag_id: string }> = [];
+              for (const contactId of contactIdsForTags) {
+                for (const tId of selectedTagIds) {
+                  allTagRows.push({ contact_id: contactId, tag_id: tId });
+                }
+              }
+              await supabase
+                .from('contact_tags')
+                .upsert(allTagRows, { onConflict: 'contact_id,tag_id' });
+            }
+
+            break; // chunk succeeded
+          } catch (chunkErr) {
+            if (attempt === 1) {
+              failed += chunk.length;
+              console.error('[import] chunk failed after retry:', chunkErr);
+            } else {
+              await new Promise((r) => setTimeout(r, 800));
+            }
           }
         }
 
-        if (selectedTagIds.length > 0 && contactIdsForTags.size > 0) {
-          const allTagRows: Array<{ contact_id: string; tag_id: string }> = [];
-          for (const contactId of contactIdsForTags) {
-            for (const tId of selectedTagIds) {
-              allTagRows.push({ contact_id: contactId, tag_id: tId });
-            }
-          }
-          await supabase
-            .from('contact_tags')
-            .upsert(allTagRows, { onConflict: 'contact_id,tag_id' });
-        }
+        setProgress({
+          processed: Math.min(parsedRows.length, csvDupes + i + chunk.length),
+          total: parsedRows.length,
+        });
       }
 
       setResult({ imported, failed });
@@ -353,6 +382,7 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
       toast.error(message);
     } finally {
       setImporting(false);
+      setProgress(null);
     }
   }
 
@@ -555,6 +585,30 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
                   ...and {parsedRows.length - 5} more rows
                 </p>
               )}
+            </div>
+          )}
+
+          {/* Live Progress */}
+          {importing && progress && (
+            <div className="rounded-lg border border-slate-700 bg-slate-800/60 p-4 space-y-2">
+              <div className="flex items-center justify-between text-xs text-slate-300">
+                <span className="flex items-center gap-2 font-medium">
+                  <Loader2 className="size-3.5 animate-spin text-primary" />
+                  Importing contacts... Please keep this tab open
+                </span>
+                <span className="tabular-nums font-semibold text-primary">
+                  {progress.processed.toLocaleString()} / {progress.total.toLocaleString()} (
+                  {Math.round((progress.processed / Math.max(1, progress.total)) * 100)}%)
+                </span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-700">
+                <div
+                  className="h-full bg-primary transition-all duration-200"
+                  style={{
+                    width: `${Math.min(100, Math.round((progress.processed / Math.max(1, progress.total)) * 100))}%`,
+                  }}
+                />
+              </div>
             </div>
           )}
 
