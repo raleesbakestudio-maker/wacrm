@@ -232,8 +232,8 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
 
       const accountId = profile?.account_id;
 
-      // Batch process in chunks of 50
-      const chunkSize = 50;
+      // Batch process in chunks of 100 with bulk insert + bulk tag upsert
+      const chunkSize = 100;
       for (let i = 0; i < parsedRows.length; i += chunkSize) {
         const chunk = parsedRows.slice(i, i + chunkSize);
 
@@ -258,49 +258,85 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
           existingMap.set(sanitizePhoneForMeta(row.phone), row.id);
         }
 
+        const contactIdsForTags = new Set<string>();
+        const toInsert: Array<{
+          user_id: string;
+          account_id: string | null | undefined;
+          phone: string;
+          name: string | null;
+          email: string | null;
+          company: string | null;
+        }> = [];
+        const pendingNorms = new Set<string>();
+
         for (const row of chunk) {
           const norm = sanitizePhoneForMeta(row.phone);
           const existingContactId = existingMap.get(norm);
 
           if (existingContactId) {
-            // Contact already exists in the system! Do NOT insert duplicate contact.
             imported++;
             if (selectedTagIds.length > 0) {
-              const tagRows = selectedTagIds.map((tId) => ({
-                contact_id: existingContactId,
-                tag_id: tId,
-              }));
-              await supabase.from('contact_tags').upsert(tagRows, { onConflict: 'contact_id,tag_id' });
+              contactIdsForTags.add(existingContactId);
+            }
+          } else if (pendingNorms.has(norm)) {
+            // Duplicate within same CSV chunk
+            imported++;
+          } else {
+            pendingNorms.add(norm);
+            toInsert.push({
+              user_id: user.id,
+              account_id: accountId,
+              phone: row.phone,
+              name: row.name || null,
+              email: row.email || null,
+              company: row.company || null,
+            });
+          }
+        }
+
+        if (toInsert.length > 0) {
+          const { data: insertedRows, error: bulkErr } = await supabase
+            .from('contacts')
+            .insert(toInsert)
+            .select('id');
+
+          if (!bulkErr && insertedRows) {
+            imported += insertedRows.length;
+            if (selectedTagIds.length > 0) {
+              for (const r of insertedRows) {
+                contactIdsForTags.add(r.id);
+              }
             }
           } else {
-            // Brand new contact: insert
-            const { data: newC, error: insErr } = await supabase
-              .from('contacts')
-              .insert({
-                user_id: user.id,
-                account_id: accountId,
-                phone: row.phone,
-                name: row.name || null,
-                email: row.email || null,
-                company: row.company || null,
-              })
-              .select('id')
-              .single();
-
-            if (insErr) {
-              failed++;
-            } else if (newC?.id) {
-              imported++;
-              existingMap.set(norm, newC.id);
-              if (selectedTagIds.length > 0) {
-                const tagRows = selectedTagIds.map((tId) => ({
-                  contact_id: newC.id,
-                  tag_id: tId,
-                }));
-                await supabase.from('contact_tags').upsert(tagRows, { onConflict: 'contact_id,tag_id' });
+            // Fallback row-by-row if a single row in the batch failed
+            for (const item of toInsert) {
+              const { data: newC, error: insErr } = await supabase
+                .from('contacts')
+                .insert(item)
+                .select('id')
+                .single();
+              if (insErr) {
+                failed++;
+              } else if (newC?.id) {
+                imported++;
+                if (selectedTagIds.length > 0) {
+                  contactIdsForTags.add(newC.id);
+                }
               }
             }
           }
+        }
+
+        if (selectedTagIds.length > 0 && contactIdsForTags.size > 0) {
+          const allTagRows: Array<{ contact_id: string; tag_id: string }> = [];
+          for (const contactId of contactIdsForTags) {
+            for (const tId of selectedTagIds) {
+              allTagRows.push({ contact_id: contactId, tag_id: tId });
+            }
+          }
+          await supabase
+            .from('contact_tags')
+            .upsert(allTagRows, { onConflict: 'contact_id,tag_id' });
         }
       }
 
