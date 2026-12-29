@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { IndianRupee, RefreshCw, Megaphone, Bell, MessageCircle, Calendar } from 'lucide-react'
+import { IndianRupee, RefreshCw, Megaphone, Bell, MessageCircle, Calendar, ExternalLink } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 interface PricingBucket {
@@ -169,6 +169,17 @@ export function MetaBillingCard() {
               </button>
             ))}
           </div>
+
+          <a
+            href="https://business.facebook.com/billing_hub/accounts"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950 px-2.5 text-xs font-medium text-slate-300 hover:text-white hover:border-slate-700 transition-colors"
+            title="Open Meta Billing Hub for Payment Activity, Balance & Invoices"
+          >
+            <span>Payment Activity</span>
+            <ExternalLink className="h-3 w-3 text-slate-400" />
+          </a>
 
           <button
             type="button"
