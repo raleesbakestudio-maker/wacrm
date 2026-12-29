@@ -38,6 +38,7 @@ export default function InboxPage() {
    * once on conversationId-change as usual.
    */
   const [resyncToken, setResyncToken] = useState(0);
+  const [tagSyncToken, setTagSyncToken] = useState(0);
 
   // Fire the deep-link auto-select exactly once per URL — subsequent
   // list refreshes (realtime, manual refetch) must not snap the user
@@ -294,10 +295,64 @@ export default function InboxPage() {
   // reconnect resync: realtime is best-effort and events sent while the
   // WS was disconnected (laptop sleep, network blip, background-tab
   // throttle) are simply lost. We need a way to catch up.
+  const handleContactTagsChange = useCallback(
+    (contactId: string, nextTags: Tag[]) => {
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.contact_id === contactId && c.contact
+            ? { ...c, contact: { ...c.contact, tags: nextTags } }
+            : c,
+        ),
+      );
+      setActiveContact((prev) =>
+        prev && prev.id === contactId ? { ...prev, tags: nextTags } : prev,
+      );
+    },
+    [],
+  );
+
+  const hydrateContactTags = useCallback(
+    async (contactId: string) => {
+      if (!contactId) return;
+      const supabase = createClient();
+      const { data } = await supabase
+        .from("contact_tags")
+        .select("tags(*)")
+        .eq("contact_id", contactId);
+      if (!data) return;
+      const nextTags = data
+        .map((row: Record<string, unknown>) => row.tags as Tag | null)
+        .filter((t): t is Tag => Boolean(t));
+      handleContactTagsChange(contactId, nextTags);
+    },
+    [handleContactTagsChange],
+  );
+
+  const handleContactTagEvent = useCallback(
+    (event: {
+      eventType: "INSERT" | "UPDATE" | "DELETE";
+      new: { id: string; contact_id: string; tag_id: string };
+      old: Partial<{ id: string; contact_id: string; tag_id: string }>;
+    }) => {
+      const contactId = event.new?.contact_id || event.old?.contact_id;
+      if (contactId) {
+        void hydrateContactTags(contactId);
+        if (activeContact?.id === contactId) {
+          setTagSyncToken((n) => n + 1);
+        }
+      } else {
+        setResyncToken((n) => n + 1);
+        setTagSyncToken((n) => n + 1);
+      }
+    },
+    [hydrateContactTags, activeContact?.id],
+  );
+
   const { isConnected } = useRealtime({
     channelName: "inbox-realtime",
     onMessageEvent: handleMessageEvent,
     onConversationEvent: handleConversationEvent,
+    onContactTagEvent: handleContactTagEvent,
     enabled: true,
   });
 
@@ -337,12 +392,24 @@ export default function InboxPage() {
    * missed events. Cheap to fire; the children dedupe on their own.
    */
   useEffect(() => {
+    let lastSyncAt = 0;
+    const triggerResync = () => {
+      const now = Date.now();
+      if (now - lastSyncAt < 3000) return;
+      lastSyncAt = now;
+      setResyncToken((n) => n + 1);
+    };
+
     const onVisibility = () => {
       if (document.visibilityState === "visible") {
-        setResyncToken((n) => n + 1);
+        triggerResync();
       }
     };
+    const onFocus = () => {
+      triggerResync();
+    };
     document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", onFocus);
 
     // Budget-safe heartbeat: Supabase Realtime WebSocket already delivers
     // incoming messages instantly for FREE (0 polling cost).
@@ -350,12 +417,13 @@ export default function InboxPage() {
     // to avoid burning unnecessary Supabase API read requests.
     const interval = setInterval(() => {
       if (document.visibilityState === "visible" && !isConnectedRef.current) {
-        setResyncToken((n) => n + 1);
+        triggerResync();
       }
     }, 15000);
 
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onFocus);
       clearInterval(interval);
     };
   }, []);
@@ -633,7 +701,11 @@ export default function InboxPage() {
 
         {/* Right panel: Contact sidebar — desktop only. */}
         <div className="hidden lg:block">
-          <ContactSidebar contact={activeContact} />
+          <ContactSidebar
+            contact={activeContact}
+            onTagsChange={handleContactTagsChange}
+            resyncToken={resyncToken + tagSyncToken}
+          />
         </div>
       </div>
     </div>

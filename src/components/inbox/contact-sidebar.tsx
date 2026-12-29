@@ -27,9 +27,11 @@ import { format } from "date-fns";
 
 interface ContactSidebarProps {
   contact: Contact | null;
+  onTagsChange?: (contactId: string, tags: Tag[]) => void;
+  resyncToken?: number;
 }
 
-export function ContactSidebar({ contact }: ContactSidebarProps) {
+export function ContactSidebar({ contact, onTagsChange, resyncToken = 0 }: ContactSidebarProps) {
   const [copied, setCopied] = useState(false);
   const [notes, setNotes] = useState<ContactNote[]>([]);
   const [tags, setTags] = useState<(Tag & { contact_tag_id: string })[]>([]);
@@ -78,7 +80,7 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
 
   useEffect(() => {
     fetchContactData();
-  }, [fetchContactData]);
+  }, [fetchContactData, resyncToken]);
 
   const handleCopyPhone = useCallback(async () => {
     if (!contact?.phone) return;
@@ -132,7 +134,9 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
 
       if (existing) {
         // Optimistic remove
-        setTags((prev) => prev.filter((t) => t.id !== targetTag.id));
+        const nextTags = tags.filter((t) => t.id !== targetTag.id);
+        setTags(nextTags);
+        onTagsChange?.(contact.id, nextTags);
         const { error } = await supabase
           .from("contact_tags")
           .delete()
@@ -148,7 +152,9 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
       } else {
         // Optimistic add
         const tempId = `temp-${Date.now()}`;
-        setTags((prev) => [...prev, { ...targetTag, contact_tag_id: tempId }]);
+        const nextTags = [...tags, { ...targetTag, contact_tag_id: tempId }];
+        setTags(nextTags);
+        onTagsChange?.(contact.id, nextTags);
         const { data, error } = await supabase
           .from("contact_tags")
           .insert({ contact_id: contact.id, tag_id: targetTag.id })
@@ -168,14 +174,16 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
         }
       }
     },
-    [contact, tags, fetchContactData]
+    [contact, tags, fetchContactData, onTagsChange]
   );
 
   const handleRemoveTag = useCallback(
     async (tagId: string, tagName: string) => {
       if (!contact) return;
       const supabase = createClient();
-      setTags((prev) => prev.filter((t) => t.id !== tagId));
+      const nextTags = tags.filter((t) => t.id !== tagId);
+      setTags(nextTags);
+      onTagsChange?.(contact.id, nextTags);
 
       const { error } = await supabase
         .from("contact_tags")
@@ -190,7 +198,7 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
         toast.success(`Removed tag "${tagName}"`);
       }
     },
-    [contact, fetchContactData]
+    [contact, tags, fetchContactData, onTagsChange]
   );
 
   const handleCreateAndAssignTag = useCallback(

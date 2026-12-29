@@ -15,6 +15,7 @@ interface UseRealtimeOptions {
   channelName: string;
   onMessageEvent?: (event: RealtimeEvent<Message>) => void;
   onConversationEvent?: (event: RealtimeEvent<Conversation>) => void;
+  onContactTagEvent?: (event: RealtimeEvent<{ id: string; contact_id: string; tag_id: string }>) => void;
   enabled?: boolean;
 }
 
@@ -22,6 +23,7 @@ export function useRealtime({
   channelName,
   onMessageEvent,
   onConversationEvent,
+  onContactTagEvent,
   enabled = true,
 }: UseRealtimeOptions) {
   const channelRef = useRef<RealtimeChannel | null>(null);
@@ -34,9 +36,11 @@ export function useRealtime({
   // callbacks, which always run after the render that updates it.
   const onMessageRef = useRef(onMessageEvent);
   const onConversationRef = useRef(onConversationEvent);
+  const onContactTagRef = useRef(onContactTagEvent);
   useEffect(() => {
     onMessageRef.current = onMessageEvent;
     onConversationRef.current = onConversationEvent;
+    onContactTagRef.current = onContactTagEvent;
   });
 
   useEffect(() => {
@@ -65,6 +69,17 @@ export function useRealtime({
             eventType: payload.eventType as RealtimeEvent<Conversation>["eventType"],
             new: payload.new as Conversation,
             old: payload.old as Partial<Conversation>,
+          });
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "contact_tags" },
+        (payload) => {
+          onContactTagRef.current?.({
+            eventType: payload.eventType as "INSERT" | "UPDATE" | "DELETE",
+            new: payload.new as { id: string; contact_id: string; tag_id: string },
+            old: payload.old as Partial<{ id: string; contact_id: string; tag_id: string }>,
           });
         }
       )
