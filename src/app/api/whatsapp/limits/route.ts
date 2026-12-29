@@ -9,15 +9,22 @@ function tierToLimit(tier?: string | null): number | null {
     case 'TIER_250':
       return 250;
     case 'TIER_1K':
+    case 'TIER_1000':
       return 1000;
+    case 'TIER_2K':
+    case 'TIER_2000':
+      return 2000;
     case 'TIER_10K':
+    case 'TIER_10000':
       return 10000;
     case 'TIER_100K':
+    case 'TIER_100000':
       return 100000;
     case 'TIER_UNLIMITED':
+    case 'UNLIMITED':
       return null;
     default:
-      return 1000;
+      return null;
   }
 }
 
@@ -79,7 +86,10 @@ export async function GET() {
         phoneNumber = info.display_phone_number ?? null;
         verifiedName = info.verified_name ?? null;
         qualityRating = info.quality_rating ?? null;
-        tier = info.messaging_limit_tier ?? null;
+        tier =
+          info.whatsapp_business_manager_messaging_limit ??
+          info.messaging_limit_tier ??
+          null;
       } catch (err) {
         metaError = err instanceof Error ? err.message : 'Failed to fetch Meta limits';
       }
@@ -111,7 +121,7 @@ export async function GET() {
       }
     }
 
-    const dailyLimit = tier ? tierToLimit(tier) : 1000;
+    const dailyLimit = tier ? tierToLimit(tier) : null;
     const uniqueContacts24h = uniqueContacts.size;
 
     return NextResponse.json({

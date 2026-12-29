@@ -34,7 +34,8 @@ function qualityBadge(rating: string | null) {
 }
 
 function formatTierLabel(tier: string | null, dailyLimit: number | null): string {
-  if (tier === 'TIER_UNLIMITED') return 'Unlimited / 24h';
+  const t = (tier ?? '').toUpperCase();
+  if (t === 'TIER_UNLIMITED' || t === 'UNLIMITED') return 'Unlimited / 24h';
   if (dailyLimit !== null) return `${dailyLimit.toLocaleString()} / 24h`;
   return '—';
 }

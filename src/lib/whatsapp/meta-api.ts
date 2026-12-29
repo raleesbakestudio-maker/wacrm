@@ -22,6 +22,7 @@ export interface MetaPhoneInfo {
   verified_name?: string
   quality_rating?: string
   messaging_limit_tier?: string
+  whatsapp_business_manager_messaging_limit?: string
 }
 
 interface MetaErrorResponse {
@@ -68,7 +69,7 @@ export async function verifyPhoneNumber(
   args: VerifyPhoneNumberArgs
 ): Promise<MetaPhoneInfo> {
   const { phoneNumberId, accessToken } = args
-  const url = `${META_API_BASE}/${phoneNumberId}?fields=id,display_phone_number,verified_name,quality_rating,messaging_limit_tier`
+  const url = `${META_API_BASE}/${phoneNumberId}?fields=id,display_phone_number,verified_name,quality_rating,whatsapp_business_manager_messaging_limit`
   const response = await fetch(url, {
     headers: { Authorization: `Bearer ${accessToken}` },
   })
