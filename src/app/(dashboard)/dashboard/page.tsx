@@ -10,31 +10,22 @@ import {
 } from 'lucide-react'
 
 import {
-  loadActivity,
   loadConversationsSeries,
   loadMetrics,
-  loadResponseTime,
 } from '@/lib/dashboard/queries'
 import type {
-  ActivityItem,
   ConversationsSeriesPoint,
   MetricsBundle,
-  ResponseTimeSummary,
 } from '@/lib/dashboard/types'
 
 import { MetricCard } from '@/components/dashboard/metric-card'
 import { SkeletonCard } from '@/components/dashboard/skeleton'
 import { QuickActions } from '@/components/dashboard/quick-actions'
-import { ActivityFeed } from '@/components/dashboard/activity-feed'
 import { MetaBillingCard } from '@/components/dashboard/meta-billing-card'
 import { MetaLimitsCard } from '@/components/dashboard/meta-limits-card'
 
 const ConversationsChart = dynamic(
   () => import('@/components/dashboard/conversations-chart').then((m) => m.ConversationsChart),
-  { ssr: false, loading: () => <SkeletonCard className="h-[320px]" /> },
-)
-const ResponseTimeChart = dynamic(
-  () => import('@/components/dashboard/response-time-chart').then((m) => m.ResponseTimeChart),
   { ssr: false, loading: () => <SkeletonCard className="h-[320px]" /> },
 )
 
@@ -55,12 +46,6 @@ export default function DashboardPage() {
   })
   const [seriesLoading, setSeriesLoading] = useState(true)
 
-  const [responseTime, setResponseTime] = useState<ResponseTimeSummary | null>(null)
-  const [responseTimeLoading, setResponseTimeLoading] = useState(true)
-
-  const [activity, setActivity] = useState<ActivityItem[] | null>(null)
-  const [activityLoading, setActivityLoading] = useState(true)
-
   const loadAll = useCallback(() => {
     const db = createClient()
 
@@ -76,19 +61,6 @@ export default function DashboardPage() {
       .then((s) => setSeries((prev) => ({ ...prev, 30: s })))
       .catch((err) => console.error('[dashboard] series failed:', err))
       .finally(() => setSeriesLoading(false))
-
-    void loadResponseTime(db)
-      .then((r) => setResponseTime(r))
-      .catch((err) => console.error('[dashboard] response time failed:', err))
-      .finally(() => setResponseTimeLoading(false))
-
-    // Fetch up to 50 so the biggest page-size option in the feed
-    // (50 rows) is already in memory — switching sizes then becomes
-    // a pure client-side slice with no extra round trip.
-    void loadActivity(db, 50)
-      .then((a) => setActivity(a))
-      .catch((err) => console.error('[dashboard] activity failed:', err))
-      .finally(() => setActivityLoading(false))
   }, [])
 
   useEffect(() => {
@@ -186,12 +158,6 @@ export default function DashboardPage() {
           onRangeChange={handleRangeChange}
         />
       </div>
-
-      {/* Response time */}
-      <ResponseTimeChart data={responseTime} loading={responseTimeLoading} />
-
-      {/* Activity feed */}
-      <ActivityFeed items={activity} loading={activityLoading} />
     </div>
   )
 }
