@@ -5,7 +5,11 @@
  */
 export function sanitizePhoneForMeta(phone: string): string {
   if (!phone) return ''
-  return phone.replace(/\D/g, '')
+  const digits = phone.replace(/\D/g, '')
+  if (digits.length === 10 && /^[6-9]/.test(digits)) {
+    return '91' + digits
+  }
+  return digits
 }
 
 /**
@@ -13,8 +17,7 @@ export function sanitizePhoneForMeta(phone: string): string {
  * Used for comparing phone numbers in different formats.
  */
 export function normalizePhone(phone: string): string {
-  if (!phone) return ''
-  return phone.replace(/\D/g, '')
+  return sanitizePhoneForMeta(phone)
 }
 
 /**

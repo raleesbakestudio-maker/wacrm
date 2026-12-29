@@ -20,6 +20,7 @@ import { GatedButton } from '@/components/ui/gated-button';
 import { getBroadcastStatus } from '@/lib/broadcast-status';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { TemplateManager } from '@/components/settings/template-manager';
+import { MetaLimitsCard } from '@/components/dashboard/meta-limits-card';
 
 /**
  * Poll cadence while any broadcast is sending. Kept modest so we don't
@@ -216,6 +217,8 @@ export default function BroadcastsPage() {
           Send bulk WhatsApp® campaigns and manage your Meta approved message templates.
         </p>
       </div>
+
+      <MetaLimitsCard />
 
       <Tabs value={tab} onValueChange={(v) => onTabChange(v as 'campaigns' | 'templates')} className="w-full">
         <TabsList className="bg-slate-900 border border-slate-800">

@@ -27,6 +27,7 @@ import { SkeletonCard } from '@/components/dashboard/skeleton'
 import { QuickActions } from '@/components/dashboard/quick-actions'
 import { ActivityFeed } from '@/components/dashboard/activity-feed'
 import { MetaBillingCard } from '@/components/dashboard/meta-billing-card'
+import { MetaLimitsCard } from '@/components/dashboard/meta-limits-card'
 
 const ConversationsChart = dynamic(
   () => import('@/components/dashboard/conversations-chart').then((m) => m.ConversationsChart),
@@ -172,6 +173,9 @@ export default function DashboardPage() {
 
       {/* Meta WhatsApp Billing & Cost Tracker */}
       <MetaBillingCard />
+
+      {/* Meta Daily Limit & 24h Usage */}
+      <MetaLimitsCard />
 
       {/* Charts row */}
       <div>
