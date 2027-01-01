@@ -45,6 +45,9 @@ export async function POST(request: Request) {
       template_name?: string
       template_language?: string
       params?: unknown[]
+      source?: string
+      campaign_name?: string
+      campaign_id?: string
     }
 
     const rawPhone = String(body.phone ?? '').trim()
@@ -197,6 +200,55 @@ export async function POST(request: Request) {
               updated_at: new Date().toISOString(),
             })
             .eq('id', conversationId)
+        }
+
+        // Group into wacrm Broadcasts list when campaign_id (UUID) is provided
+        const rawCampaignId = String(body.campaign_id ?? '').trim()
+        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(rawCampaignId)
+        if (isUuid) {
+          const campaignName = String(body.campaign_name ?? templateName).trim() || templateName
+          await admin
+            .from('broadcasts')
+            .upsert(
+              {
+                id: rawCampaignId,
+                user_id: config.user_id,
+                account_id: config.account_id,
+                name: campaignName,
+                template_name: templateName,
+                template_language: templateLanguage,
+                status: 'completed',
+                total_recipients: 0,
+                audience_filter: {
+                  source: body.source || 'external_api',
+                  external_campaign_id: rawCampaignId,
+                },
+              },
+              { onConflict: 'id', ignoreDuplicates: true },
+            )
+
+          await admin.from('broadcast_recipients').insert({
+            broadcast_id: rawCampaignId,
+            contact_id: contact.id,
+            status: 'sent',
+            sent_at: new Date().toISOString(),
+            whatsapp_message_id: waMessageId,
+          })
+
+          const { count } = await admin
+            .from('broadcast_recipients')
+            .select('id', { count: 'exact', head: true })
+            .eq('broadcast_id', rawCampaignId)
+
+          if (typeof count === 'number') {
+            await admin
+              .from('broadcasts')
+              .update({
+                total_recipients: count,
+                updated_at: new Date().toISOString(),
+              })
+              .eq('id', rawCampaignId)
+          }
         }
       }
     } catch (dbErr) {
